@@ -124,6 +124,7 @@ def status_full(repo: str) -> dict:
     raw = run_git(repo, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all")
     parts = raw.decode("utf-8", "replace").split("\0")
     branch_name, head_sha, upstream = "?", "", ""
+    upstream_name, ahead, behind = "", None, None
     changes: list[Change] = []
     untracked: list[str] = []
     i = 0
@@ -145,6 +146,12 @@ def status_full(repo: str) -> dict:
             elif entry.startswith("# branch.upstream ") or entry.startswith("# branch.ab "):
                 # távoli ág és előny/lemaradás: push vagy fetch után ez változik, a HEAD nem
                 upstream = (upstream + " " + entry[len("# branch."):]).strip()
+                if entry.startswith("# branch.upstream "):
+                    upstream_name = entry[len("# branch.upstream "):]
+                else:
+                    counts = entry[len("# branch.ab "):].split()
+                    if len(counts) == 2:
+                        ahead, behind = abs(int(counts[0])), abs(int(counts[1]))
             continue
         if kind == "?":
             untracked.append(entry[2:])
@@ -181,6 +188,7 @@ def status_full(repo: str) -> dict:
         changes.append(Change(path=path, status=status_kind, orig_path=orig if status_kind == "renamed" else None))
     changes.sort(key=lambda c: c.path.lower())
     return {"branch": branch_name, "head": head_sha, "upstream": upstream,
+            "upstream_name": upstream_name, "ahead": ahead, "behind": behind,
             "changes": [asdict(c) for c in changes], "untracked": untracked}
 
 def status_dicts(repo: str) -> list[dict]:

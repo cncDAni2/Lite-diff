@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 
-from litediff.gitops import CREATE_NO_WINDOW, GitError, run_git
+from litediff.gitops import CREATE_NO_WINDOW, GitError, run_git, status_full
 
 
 def _in_index(repo: str, path: str) -> bool:
@@ -86,6 +86,41 @@ def push(repo: str) -> str:
         raise GitError(text or "A push nem sikerült.")
     match = re.search(r"\S+\.\.\S+\s+\S+\s+->\s+\S+", text)
     return match.group(0) if match else "Push kész."
+
+
+def fetch(repo: str) -> None:
+    """Fetches the remote quietly, so the pull count is up to date; errors (offline, auth) are ignored."""
+    subprocess.run(["git", "fetch", "--quiet", "--no-tags"], cwd=repo, capture_output=True,
+                   creationflags=CREATE_NO_WINDOW, timeout=120)
+
+
+def _git_text(repo: str, *args: str) -> tuple[int, str]:
+    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, creationflags=CREATE_NO_WINDOW)
+    return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace").strip()
+
+
+def sync(repo: str) -> str:
+    """Pull, then push the current branch: fast-forward if only the remote moved, rebase if both did."""
+    st = status_full(repo)
+    if not st["upstream_name"]:
+        raise GitError("Az ágnak nincs távoli párja, ezért nincs mit szinkronizálni.")
+    ahead, behind = st["ahead"] or 0, st["behind"] or 0
+    done = []
+    if behind:
+        if ahead:
+            code, text = _git_text(repo, "pull", "--rebase", "--autostash")
+            if code != 0:
+                _git_text(repo, "rebase", "--abort")
+                raise GitError("A pull (rebase) nem sikerült, minden maradt a régiben:\n\n" + text)
+        else:
+            code, text = _git_text(repo, "pull", "--ff-only")
+            if code != 0:
+                raise GitError("A pull nem sikerült:\n\n" + text)
+        done.append(f"pull: {behind} commit")
+    if ahead:
+        push(repo)
+        done.append(f"push: {ahead} commit")
+    return ", ".join(done) or "Nem volt mit szinkronizálni."
 
 
 def copy_to_clipboard(text: str) -> None:

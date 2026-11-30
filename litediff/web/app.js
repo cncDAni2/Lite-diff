@@ -19,6 +19,7 @@ const state = {
   selected: null,            // {kind: 'work'|'commit', repo, path, sha}
   current: null,             // {mode: 'work'|'commit', repo, change, bom, savedVersion, readOnly, baseRev, sha}
   sideBySide: localStorage.getItem('sideBySide') !== '0',
+  wordWrap: localStorage.getItem('wordWrap') === '1',
   revealPending: false,
   activeRepo: localStorage.getItem('activeRepo') || null,
   history: null,             // {repo, branch, base, base_source, commits, more}
@@ -29,6 +30,7 @@ const state = {
   historySeq: new Map(),     // repó -> a legutóbbi frissítési kérés sorszáma (a régebbi válasz eldobható)
   refreshing: new Set(),     // repók, amelyeknél épp háttérfrissítés fut
   loadingMore: false,
+  fetching: new Set(),       // repók, amelyeknél épp kézi fetch fut (a ⟳ forog)
 };
 
 let api;
@@ -88,6 +90,7 @@ function loadMonaco() {
         theme: 'vs-dark',
         automaticLayout: true,
         renderSideBySide: state.sideBySide,
+        wordWrap: state.wordWrap ? 'on' : 'off',
         originalEditable: false,
         readOnly: false,
         ignoreTrimWhitespace: false,
@@ -138,6 +141,13 @@ function setupButtons() {
     state.sideBySide = !state.sideBySide;
     localStorage.setItem('sideBySide', state.sideBySide ? '1' : '0');
     diffEditor && diffEditor.updateOptions({ renderSideBySide: state.sideBySide });
+  };
+  $('btn-wrap').classList.toggle('on', state.wordWrap);
+  $('btn-wrap').onclick = () => {
+    state.wordWrap = !state.wordWrap;
+    localStorage.setItem('wordWrap', state.wordWrap ? '1' : '0');
+    $('btn-wrap').classList.toggle('on', state.wordWrap);
+    diffEditor && diffEditor.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' });
   };
   $('commits-base').onclick = e => { e.stopPropagation(); pickBase(state.activeRepo, $('commits-base')); };
   $('btn-refresh-commits').onclick = e => { e.stopPropagation(); loadHistory(false); };
@@ -280,6 +290,23 @@ function renderTree() {
     compareBtn.onclick = e => { e.stopPropagation(); compareClick(e, repo, compareBtn); };
 
     row.append(el('span', 'twisty', open ? '▼' : '▶'), el('span', 'label', repo.name), branchBtn, compareBtn);
+    if (repo.ahead || repo.behind) {
+      const parts = [];
+      if (repo.behind) parts.push('↓' + repo.behind);
+      if (repo.ahead) parts.push('↑' + repo.ahead);
+      const syncBtn = el('span', 'sync', parts.join(' '));
+      syncBtn.title = `Szinkronizálás a(z) ${repo.upstream_name} ággal: ` +
+        [repo.behind ? `${repo.behind} commit letöltése (pull)` : '', repo.ahead ? `${repo.ahead} commit feltöltése (push)` : '']
+          .filter(Boolean).join(', ');
+      syncBtn.onclick = e => { e.stopPropagation(); syncRepo(repo); };
+      row.append(syncBtn);
+    } else if (repo.upstream_name) {
+      const fetchBtn = el('span', 'sync idle' + (state.fetching.has(repo.path) ? ' spinning' : ''));
+      fetchBtn.append(el('span', 'spin-icon', '⟳'));  // csak az ikon forog, a gomb háttere nem
+      fetchBtn.title = `Frissítés: a(z) ${repo.upstream_name} ág lekérése (fetch)`;
+      fetchBtn.onclick = e => { e.stopPropagation(); fetchRepo(repo); };
+      row.append(fetchBtn);
+    }
     const actions = el('span', 'repo-actions');
     const remove = el('button', '', '✕');
     remove.title = 'Eltávolítás a listából (a mappához nem nyúl)';
@@ -898,6 +925,45 @@ async function repoMenu(e, repo) {
   fillContextMenu(menu, items);
 }
 
+async function fetchRepo(repo) {
+  if (state.fetching.has(repo.path)) return;
+  state.fetching.add(repo.path);
+  renderTree();
+  flash(`Lekérés: ${repo.name}`, 60000);
+  // legalább egy másodpercig forogjon, hogy látszódjon a frissítés
+  const [res] = await Promise.all([api.fetch(repo.path), new Promise(r => setTimeout(r, 1000))]);
+  state.fetching.delete(repo.path);
+  if (res && res.repo) applyRepoResult(res); else renderTree();
+  const r = (res && res.repo) || repo;
+  const parts = [];
+  if (r.behind) parts.push(`${r.behind} commit letölthető`);
+  if (r.ahead) parts.push(`${r.ahead} commit pusholható`);
+  flash(`${repo.name}: ${parts.length ? parts.join(', ') : 'szinkronban van'}`);
+}
+
+async function syncRepo(repo) {
+  flash(`Távoli állapot lekérése: ${repo.name}`, 60000);
+  const fresh = await api.fetch(repo.path);
+  flash('', 1);
+  if (fresh && fresh.repo) { applyRepoResult(fresh); repo = fresh.repo; }
+  const ahead = repo.ahead || 0, behind = repo.behind || 0;
+  if (!ahead && !behind) { flash(`${repo.name}: már szinkronban van a(z) ${repo.upstream_name} ággal.`); return; }
+  const steps = [];
+  if (behind && ahead) {
+    steps.push(`• Pull rebase-szel: letölti a távoli ${behind} commitot, és a te ${ahead} helyi commitodat fölé teszi.`);
+    steps.push('  A commitolatlan változásaidat közben félreteszi, majd visszarakja. Ütközésnél mindent visszaállít.');
+  } else if (behind) {
+    steps.push(`• Pull: letölti a távoli ${behind} commitot (fast-forward, a helyi commitjaidhoz nem nyúl).`);
+  }
+  if (ahead) steps.push(`• Push: feltölti a(z) ${ahead} helyi commitot a(z) ${repo.upstream_name} ágra.`);
+  if (!confirm(`Szinkronizálás – ${repo.name}\nÁg: ${repo.branch} ⇄ ${repo.upstream_name}\n\n${steps.join('\n')}\n\nFolytatod?`)) return;
+  flash(`Szinkronizálás folyamatban: ${repo.name}`, 120000);
+  const res = await api.sync(repo.path);
+  if (!res.ok) { flash('', 1); alert('A szinkronizálás nem sikerült:\n\n' + res.error); return; }
+  applyRepoResult(res);
+  flash(`Szinkronizálás kész: ${repo.name} (${res.result})`);
+}
+
 async function doPush(repo) {
   flash(`Push folyamatban: ${repo.name}`, 60000);
   const res = await api.push(repo.path);
@@ -980,6 +1046,12 @@ function flash(text, ms = 2500) {
   let t = document.getElementById('toast');
   if (!t) { t = el('div', ''); t.id = 'toast'; document.body.append(t); }
   t.textContent = text;
+  // a fájl-összehasonlító bal felső sarkában, a fejléc alatt
+  const main = $('main').getBoundingClientRect();
+  const header = $('editor-header').getBoundingClientRect();
+  t.style.left = (main.left + 12) + 'px';
+  t.style.top = (header.bottom + 8) + 'px';
+  t.style.maxWidth = Math.max(main.width - 24, 160) + 'px';
   t.classList.toggle('show', !!text);
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => t.classList.remove('show'), ms);

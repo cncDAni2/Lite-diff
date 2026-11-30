@@ -21,6 +21,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 CONFIG_FILE = CONFIG_DIR / "config.json"
 POLL_SECONDS = 1.5
+FETCH_SECONDS = 180  # ennyi időnként kéri le a távoli ágakat, hogy a pull-számláló friss legyen
 ICON_FILE = WEB_DIR / "litediff.ico"
 
 
@@ -88,6 +89,7 @@ class Api:
 
     def _repo_info(self, repo: str) -> dict:
         info = {"path": repo, "name": os.path.basename(repo), "branch": "?", "head": "", "upstream": "",
+                "upstream_name": "", "ahead": None, "behind": None,
                 "changes": [], "error": None, "compare": None}
         if not os.path.isdir(repo):
             info["error"] = "A mappa nem található."
@@ -96,6 +98,7 @@ class Api:
             st = gitops.status_full(repo)
             info["branch"], info["head"], info["changes"] = st["branch"], st["head"], st["changes"]
             info["upstream"] = st.get("upstream", "")
+            info["upstream_name"], info["ahead"], info["behind"] = st["upstream_name"], st["ahead"], st["behind"]
             if self._compare_enabled(repo):
                 base = self._base(repo, info["branch"], info["head"])
                 mb = self._merge_base(repo, base["name"], info["head"]) if base["name"] else ""
@@ -239,6 +242,19 @@ class Api:
     def push(self, repo: str) -> dict:
         return self._run(repo, actions.push, repo)
 
+    def sync(self, repo: str) -> dict:
+        return self._run(repo, actions.sync, repo)
+
+    def fetch(self, repo: str) -> dict:
+        """Kézi frissítés a megerősítés előtt, hogy a szinkron a valós állapotról szóljon."""
+        try:
+            actions.fetch(repo)
+        except Exception:
+            pass
+        with self._lock:
+            self._signatures.pop(repo, None)
+        return {"ok": True, "repo": self._repo_info(repo)}
+
     def copy_path(self, repo: str, path: str) -> dict:
         full = os.path.normpath(os.path.join(repo, path))
         try:
@@ -300,6 +316,18 @@ class Api:
                 self._poll_once()
             except Exception as exc:  # a figyelő soha ne álljon le
                 print("figyelő hiba:", exc, file=sys.stderr)
+
+    def _fetch_loop(self) -> None:
+        time.sleep(10)  # induláskor előbb a lista töltődjön be
+        while True:
+            with self._lock:
+                repos = list(self._cfg["repos"])
+            for repo in repos:
+                try:
+                    actions.fetch(repo)
+                except Exception as exc:  # a lekérés soha ne álljon le
+                    print("fetch hiba:", repo, exc, file=sys.stderr)
+            time.sleep(FETCH_SECONDS)
 
     def _poll_once(self) -> None:
         if not self._window:
@@ -378,6 +406,7 @@ def main() -> None:    # kisebb memória: GPU-folyamat nélkül, egyetlen megjel
     api._attach(window)
     window.events.shown += lambda: _apply_icon(window)
     threading.Thread(target=api._watch_loop, daemon=True, name="watcher").start()
+    threading.Thread(target=api._fetch_loop, daemon=True, name="fetcher").start()
     webview.start(gui="edgechromium", debug="--debug" in sys.argv, private_mode=False, http_server=True,
                   storage_path=str(CONFIG_DIR / "webview"))
 

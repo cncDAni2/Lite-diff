@@ -19,6 +19,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .sidebar-header .title { font-size: 11px; font-weight: 600; letter-spacing: .5px; }
 button { background: transparent; color: var(--text); border: none; border-radius: 4px; padding: 2px 7px; font-size: 14px; cursor: pointer; }
 button:hover:not(:disabled) { background: #3a3d41; }
+#file-actions button.on { background: #0e639c; color: #fff; }
 button:disabled { opacity: .35; cursor: default; }
 #tree { flex: 1; overflow: auto; outline: none; padding-bottom: 20px; }
 #empty-hint, #placeholder { color: var(--muted); padding: 16px; }
@@ -34,10 +35,10 @@ button:disabled { opacity: .35; cursor: default; }
 .row .count { margin-left: 6px; background: #4d4d4d; border-radius: 9px; padding: 0 6px; font-size: 11px; flex-shrink: 0; }
 .row.repo { font-weight: 600; height: 24px; border-top: 1px solid #303030; }
 .row.repo .branch { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 12px; }
-.row.repo .repo-actions { display: none; }
-.row.repo:hover .repo-actions { display: inline-flex; }
+.row.repo .repo-actions { display: inline-flex; margin-left: auto; margin-right: 4px; }
+.row.repo .repo-actions button { color: var(--muted); } .row.repo .repo-actions button:hover { color: var(--text); }
 .row.repo .repo-actions button { font-size: 12px; padding: 0 5px; }
-.row.repo .count { margin-left: auto; }
+.row.repo .count { margin-left: 0; }
 .status-deleted .label { text-decoration: line-through; color: #c74e39; }
 .status-new .label { color: #73c991; }
 .status-modified .label { color: #e2c08d; }
@@ -86,7 +87,7 @@ button:disabled { opacity: .35; cursor: default; }
 .dialog-buttons button { padding: 5px 14px; font-size: 13px; background: #3a3d41; }
 .dialog-buttons button.primary { background: var(--accent); color: #fff; }
 .dialog-buttons button.primary:hover:not(:disabled) { background: #1177bb; }
-#toast { position: fixed; right: 16px; bottom: 16px; z-index: 130; background: #0e639c; color: #fff; padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+#toast { position: fixed; left: 16px; top: 48px; z-index: 130; background: #0e639c; color: #fff; padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
 #changes-section { flex: 1; min-height: 80px; display: flex; flex-direction: column; }
 #commits-section { height: 38%; min-height: 60px; display: flex; flex-direction: column; }
@@ -104,6 +105,13 @@ button:disabled { opacity: .35; cursor: default; }
 .row.repo .compare { cursor: pointer; border-radius: 4px; padding: 0 5px; margin-left: 4px; color: var(--muted); font-weight: 400; font-size: 12px; white-space: nowrap; }
 .row.repo .compare:hover { background: #3a3d41; color: var(--text); }
 .row.repo .compare.on { background: #0e639c; color: #fff; }
+.row.repo .sync { cursor: pointer; border-radius: 4px; padding: 0 5px; margin-left: 4px; color: #e2c08d; font-weight: 600; font-size: 12px; white-space: nowrap; }
+.row.repo .sync:hover { background: #3a3d41; color: #fff; }
+.row.repo .sync.idle { color: var(--muted); font-weight: 400; }
+.row.repo .sync.spinning { color: #8fc3ff; }
+.row.repo .sync .spin-icon { display: inline-block; }
+.row.repo .sync.spinning .spin-icon { animation: litediff-spin .8s linear infinite; }
+@keyframes litediff-spin { to { transform: rotate(360deg); } }
 .compare-info { color: #8fc3ff; padding: 2px 12px 4px 28px; font-size: 12px; }
 .row.commit { gap: 4px; padding-left: 4px; }
 .row.commit .cmark { width: 12px; text-align: center; flex-shrink: 0; font-size: 10px; }
