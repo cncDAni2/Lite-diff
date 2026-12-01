@@ -112,6 +112,13 @@ button:disabled { opacity: .35; cursor: default; }
 .row.repo .sync .spin-icon { display: inline-block; }
 .row.repo .sync.spinning .spin-icon { animation: litediff-spin .8s linear infinite; }
 @keyframes litediff-spin { to { transform: rotate(360deg); } }
+.row.repo .view-mark { font-weight: 400; font-size: 12px; margin-right: 5px; flex-shrink: 0; }
+.row.repo .compare-mark { color: #8fc3ff; }
+.row.repo .all-mark { color: var(--muted); }
+.row.file { user-select: none; }
+.row.file.multi { background: #264f78; }
+.row.file.multi.selected { background: #2f5f8f; }
+.status-unchanged .label { opacity: .55; }
 .compare-info { color: #8fc3ff; padding: 2px 12px 4px 28px; font-size: 12px; }
 .row.commit { gap: 4px; padding-left: 4px; }
 .row.commit .cmark { width: 12px; text-align: center; flex-shrink: 0; font-size: 10px; }

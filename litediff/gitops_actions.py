@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 
-from litediff.gitops import CREATE_NO_WINDOW, GitError, run_git, status_full
+from litediff.gitops import CREATE_NO_WINDOW, GitError, git_env, run_git, status_full
 
 
 def _in_index(repo: str, path: str) -> bool:
@@ -80,7 +80,7 @@ def push(repo: str) -> str:
         proc_args = ["push"]
     else:
         proc_args = ["push", "-u", "origin", "HEAD"]
-    proc = subprocess.run(["git", *proc_args], cwd=repo, capture_output=True, creationflags=CREATE_NO_WINDOW)
+    proc = subprocess.run(["git", *proc_args], cwd=repo, capture_output=True, creationflags=CREATE_NO_WINDOW, env=git_env(repo))
     text = (proc.stdout + proc.stderr).decode("utf-8", "replace").strip()
     if proc.returncode != 0:
         raise GitError(text or "A push nem sikerült.")
@@ -91,11 +91,11 @@ def push(repo: str) -> str:
 def fetch(repo: str) -> None:
     """Fetches the remote quietly, so the pull count is up to date; errors (offline, auth) are ignored."""
     subprocess.run(["git", "fetch", "--quiet", "--no-tags"], cwd=repo, capture_output=True,
-                   creationflags=CREATE_NO_WINDOW, timeout=120)
+                   creationflags=CREATE_NO_WINDOW, timeout=120, env=git_env(repo))
 
 
 def _git_text(repo: str, *args: str) -> tuple[int, str]:
-    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, creationflags=CREATE_NO_WINDOW)
+    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, creationflags=CREATE_NO_WINDOW, env=git_env(repo))
     return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace").strip()
 
 

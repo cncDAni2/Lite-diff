@@ -89,3 +89,7 @@ def test_branches_and_switch(remote_repo):
     assert gitops.branch(repo) == "feature"
     gitops.switch(repo, "origin/csak-tavoli", True)
     assert gitops.branch(repo) == "csak-tavoli"
+
+def test_tracked_files_lists_committed_files_only(repo):
+    write(repo, "uj.txt", "x\n")
+    assert gitops.tracked_files(repo) == ["a.txt", "b b.txt", "dir/d.txt"]

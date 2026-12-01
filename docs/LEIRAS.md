@@ -15,8 +15,10 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 - Minden repó alatt a commitolatlan változások mappafában, alapból kibontva, az egygyermekes mappák összevonva. Jelölések: ➕ új, ✏️ módosított, 🗑️ törölt, ➡️ átnevezett, ⚠️ ütközés. A staged és unstaged változások együtt látszanak, a `HEAD`-hez képest.
 - A repó sorára kattintás összecsuk/kinyit, és a Commitok blokk erre a repóra vált.
 - **Ágváltó:** a `⎇ ág` feliratra kattintva lista a helyi és távoli ágakkal, gépeléssel szűrhető, Enterrel vagy kattintással vált (`git switch`, távoli ágnál `--track`). Ha a változások miatt nem lehet váltani, a git hibaüzenetét mutatja.
-- **Pull request nézet:** a `⇄` kapcsolóval a repó fájllistája mindent mutat, amiben az ág a leágazási pont óta eltér (`git diff <merge-base>` + nem követett fájlok), a commitolatlanokkal együtt. Bekapcsolt állapotban a `⇄ develop` feliratra kattintva választható alapág, vagy kikapcsolható a nézet.
+- **Pull request nézet:** a repó jobbklikk-menüjéből kapcsolható be és ki. Ilyenkor a repó fájllistája mindent mutat, amiben az ág a leágazási pont óta eltér (`git diff <merge-base>` + nem követett fájlok), a commitolatlanokkal együtt. Bekapcsolt állapotban a repó neve előtt kék `⇄` jelzi, és ugyanott választható alapág.
+- **Minden fájl nézet:** a repó jobbklikk-menüjéből kapcsolható be és ki (a repó neve előtt `▤` jelzi). A követett, nem módosított fájlok is látszanak halványabban, jelölő nélkül; a változás nélküli mappák alapból zárva vannak.
 - **Repó jobbklikk:** +/− sorok (commitolatlan), lemaradás a távolihoz képest, „Commit…” (üzenetablak: *Commit* vagy *Push* = commit + push; Ctrl+Enter = Commit), és ha van pusholatlan commit vagy nincs upstream, „Push (N commit)”.
+- **Többes kijelölés:** Shift+kattintás tartományt, Ctrl+kattintás egy-egy fájlt jelöl ki; a fájl jobbklikk-menüje ilyenkor az összes kijelölt fájlra vonatkozik.
 - **Fájl jobbklikk:** visszaállítás (megerősítéssel; új fájlnál törlés, átnevezettnél az eredeti visszaállítása), teljes útvonal másolása. Pull request nézetben a visszaállítás tiltott.
 
 ### Commitok (bal alsó blokk)

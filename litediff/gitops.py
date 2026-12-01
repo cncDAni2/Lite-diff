@@ -15,12 +15,25 @@ class GitError(RuntimeError):
     pass
 
 
+def git_env(repo: str) -> dict[str, str]:
+    """Environment for git: the repo's virtualenv goes first on PATH, so pre-commit hooks find their tools."""
+    env = os.environ.copy()
+    for name in (".venv", "venv"):
+        scripts = os.path.join(repo, name, "Scripts" if os.name == "nt" else "bin")
+        if os.path.isdir(scripts):
+            env["PATH"] = scripts + os.pathsep + env.get("PATH", "")
+            env["VIRTUAL_ENV"] = os.path.join(repo, name)
+            break
+    return env
+
+
 def run_git(repo: str, *args: str, check: bool = True) -> bytes:
     proc = subprocess.run(
         ["git", "-c", "core.quotepath=off", *args],
         cwd=repo,
         capture_output=True,
         creationflags=CREATE_NO_WINDOW,
+        env=git_env(repo),
     )
     if check and proc.returncode != 0:
         raise GitError(proc.stderr.decode("utf-8", "replace").strip() or f"git {' '.join(args)} hiba")
@@ -223,6 +236,12 @@ def show_text(repo: str, rev: str, path: str) -> tuple[str, bool]:
 
 def head(repo: str) -> str:
     return run_git(repo, "rev-parse", "HEAD", check=False).decode("utf-8", "replace").strip()
+
+
+def tracked_files(repo: str) -> list[str]:
+    """A követett fájlok listája (a minden fájl nézethez)."""
+    raw = run_git(repo, "ls-files", "-z")
+    return sorted((p for p in raw.decode("utf-8", "replace").split("\0") if p), key=str.lower)
 
 
 def current(repo: str, path: str) -> dict:

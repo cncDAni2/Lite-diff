@@ -17,7 +17,9 @@ Python, [pywebview](https://pywebview.flowrl.com/) (WebView2) és a [Monaco Edit
 - **Gyors ágváltás** kereshető áglistából
 - **Commit-történet** repónként: az ág saját commitjai kiemelve, az alapágról jövők szürkén, a pusholatlanok jelölve; egy commitot lenyitva látszanak a fájljai és a diffjeik
 - **Pull request nézet**: minden, amit az ágad a leágazás óta megváltoztatott (commitolt és commitolatlan), egyetlen listában. Az alapágat magától felismeri (VS Code-beállítás → reflog → legközelebbi ág), vagy kézzel választható
-- **Jobbklikk-műveletek**: fájl visszaállítása, teljes útvonal másolása, commit, commit és push, push
+- **Minden fájl nézet**: a nem módosított fájlok is látszanak, halványabban
+- **Többes kijelölés**: Shift+ és Ctrl+kattintás, a jobbklikk-műveletek az összes kijelölt fájlra vonatkoznak
+- **Jobbklikk-műveletek**: fájl visszaállítása, teljes útvonal másolása, commit, commit és push, push, a pull request és a minden fájl nézet kapcsolása
 
 ## Indítás
 

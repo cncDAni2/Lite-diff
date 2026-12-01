@@ -31,6 +31,11 @@ const state = {
   refreshing: new Set(),     // repók, amelyeknél épp háttérfrissítés fut
   loadingMore: false,
   fetching: new Set(),       // repók, amelyeknél épp kézi fetch fut (a ⟳ forog)
+  allFiles: new Set(JSON.parse(localStorage.getItem('allFiles') || '[]')),  // repók a minden fájl nézetben
+  tracked: new Map(),        // repó -> követett fájlok (minden fájl nézet)
+  opened: new Set(JSON.parse(localStorage.getItem('opened') || '[]')),      // alapból zárt, kézzel kinyitott mappák
+  multi: new Set(),          // többes kijelölés: work|repó|útvonal kulcsok
+  anchor: null,              // a Shift+kattintásos kijelölés kiinduló sora
 };
 
 let api;
@@ -54,6 +59,7 @@ async function start() {
   state.repos = await api.repos();
   if (!state.repos.some(r => r.path === state.activeRepo)) state.activeRepo = state.repos.length ? state.repos[0].path : null;
   if (state.activeRepo) state.expandedByRepo.set(state.activeRepo, state.expanded);
+  for (const r of state.repos) if (state.allFiles.has(r.path)) loadTracked(r.path);
   renderTree();
   loadHistory(true);
   setTimeout(prefetchHistories, 2000);
@@ -131,6 +137,7 @@ function setupButtons() {
     const keys = allFolderKeys();
     const anyOpen = keys.some(k => !state.collapsed.has(k));
     state.collapsed = anyOpen ? new Set(keys) : new Set();
+    if (anyOpen) state.opened.clear();
     persistCollapsed();
     renderTree();
   };
@@ -233,8 +240,9 @@ function buildTree(changes) {
     const parts = ch.path.split('/');
     let node = root;
     for (const part of parts.slice(0, -1)) {
-      if (!node.dirs.has(part)) node.dirs.set(part, { dirs: new Map(), files: [] });
+      if (!node.dirs.has(part)) node.dirs.set(part, { dirs: new Map(), files: [], changed: false });
       node = node.dirs.get(part);
+      if (ch.status !== 'unchanged') node.changed = true;   // a minden fájl nézetben csak ezek nyílnak ki magától
     }
     node.files.push({ name: parts[parts.length - 1], change: ch });
   }
@@ -252,13 +260,46 @@ function allFolderKeys() {
         walk(child, p);
       }
     };
-    walk(buildTree(repo.changes), '');
+    walk(buildTree(repoEntries(repo)), '');
   }
   return keys;
 }
 
 function persistCollapsed() {
   localStorage.setItem('collapsed', JSON.stringify([...state.collapsed]));
+  localStorage.setItem('opened', JSON.stringify([...state.opened]));
+}
+
+// a megjelenő fájlok: a változások, a minden fájl nézetben a nem módosított követett fájlokkal együtt
+function repoEntries(repo) {
+  const files = state.allFiles.has(repo.path) ? state.tracked.get(repo.path) : null;
+  if (!files) return repo.changes;
+  const known = new Set();
+  for (const c of repo.changes) { known.add(c.path); if (c.orig_path) known.add(c.orig_path); }
+  const rest = files.filter(p => !known.has(p)).map(p => ({ path: p, status: 'unchanged', orig_path: null }));
+  return [...repo.changes, ...rest];
+}
+
+async function loadTracked(repoPath) {
+  const res = await api.all_files(repoPath);
+  if (!state.allFiles.has(repoPath)) return;
+  state.tracked.set(repoPath, res.ok ? res.files : []);
+  if (!res.ok) flash(res.error);
+  renderTree();
+}
+
+function setAllFiles(repo, on) {
+  if (on) state.allFiles.add(repo.path);
+  else { state.allFiles.delete(repo.path); state.tracked.delete(repo.path); }
+  localStorage.setItem('allFiles', JSON.stringify([...state.allFiles]));
+  if (on) loadTracked(repo.path); else renderTree();
+}
+
+function toggleFolder(key, open, defaultOpen) {
+  if (defaultOpen) { if (open) state.collapsed.add(key); else state.collapsed.delete(key); }
+  else { if (open) state.opened.delete(key); else state.opened.add(key); }
+  persistCollapsed();
+  renderTree();
 }
 
 function toggle(key) {
@@ -283,13 +324,18 @@ function renderTree() {
     branchBtn.onclick = e => { e.stopPropagation(); showBranchMenu(repo, branchBtn); };
 
     const cmp = repo.compare;
-    const compareBtn = el('span', 'compare' + (cmp ? ' on' : ''), cmp ? '⇄ ' + shortRef(cmp.base || '?') : '⇄');
-    compareBtn.title = cmp
-      ? `Pull request nézet: összevetés a(z) ${shortRef(cmp.base || '?')} ággal (${cmp.source}). Kattints a beállításhoz.`
-      : 'Pull request nézet bekapcsolása (összevetés az alapággal)';
-    compareBtn.onclick = e => { e.stopPropagation(); compareClick(e, repo, compareBtn); };
-
-    row.append(el('span', 'twisty', open ? '▼' : '▶'), el('span', 'label', repo.name), branchBtn, compareBtn);
+    row.append(el('span', 'twisty', open ? '▼' : '▶'));
+    if (cmp) {
+      const mark = el('span', 'view-mark compare-mark', '⇄');
+      mark.title = `Pull request nézet: összevetés a(z) ${shortRef(cmp.base || '?')} ággal (${cmp.source}). Jobbklikk: beállítás, kikapcsolás.`;
+      row.append(mark);
+    }
+    if (state.allFiles.has(repo.path)) {
+      const mark = el('span', 'view-mark all-mark', '▤');
+      mark.title = 'Minden fájl nézet. Jobbklikk: kikapcsolás.';
+      row.append(mark);
+    }
+    row.append(el('span', 'label', repo.name), branchBtn);
     if (repo.ahead || repo.behind) {
       const parts = [];
       if (repo.behind) parts.push('↓' + repo.behind);
@@ -332,8 +378,9 @@ function renderTree() {
         : el('div', 'compare-info', `Pull request nézet: ${shortRef(cmp.base)} óta (közös ős: ${(cmp.merge_base || '').slice(0, 8)})`);
       tree.append(info);
     }
-    if (!repo.changes.length) { tree.append(el('div', 'clean', 'Nincs változás.')); continue; }
-    renderNode(tree, repo, buildTree(repo.changes), '', 1);
+    const entries = repoEntries(repo);
+    if (!entries.length) { tree.append(el('div', 'clean', 'Nincs változás.')); continue; }
+    renderNode(tree, repo, buildTree(entries), '', 1);
   }
   tree.scrollTop = scroll;
 }
@@ -350,11 +397,13 @@ function renderNode(container, repo, node, prefix, depth) {
       child = nextChild;
     }
     const key = 'dir:' + repo.path + '|' + path;
-    const open = !state.collapsed.has(key);
-    const row = el('div', 'row folder');
+    // a minden fájl nézetben a változás nélküli mappák alapból zárva vannak
+    const defaultOpen = !state.allFiles.has(repo.path) || child.changed;
+    const open = defaultOpen ? !state.collapsed.has(key) : state.opened.has(key);
+    const row = el('div', 'row folder' + (defaultOpen ? '' : ' status-unchanged'));
     row.style.paddingLeft = (depth * 12) + 'px';
     row.append(el('span', 'twisty', open ? '▼' : '▶'), el('span', 'label', name));
-    row.onclick = () => toggle(key);
+    row.onclick = () => toggleFolder(key, open, defaultOpen);
     container.append(row);
     if (open) renderNode(container, repo, child, path, depth + 1);
   }
@@ -364,7 +413,8 @@ function renderNode(container, repo, node, prefix, depth) {
     const row = fileRow(file.name, ch, depth * 12 + 16);
     row.dataset.key = 'work|' + repo.path + '|' + ch.path;
     if (isSelected('work', repo.path, ch.path)) row.classList.add('selected');
-    row.onclick = () => { $('tree').focus(); openFile(repo.path, ch); };
+    if (state.multi.has(row.dataset.key)) row.classList.add('multi');
+    row.onclick = e => { $('tree').focus(); fileClick(e, repo, ch, row); };
     row.oncontextmenu = e => { e.preventDefault(); fileMenu(e, repo, ch); };
     container.append(row);
   }
@@ -376,10 +426,43 @@ function fileRow(name, ch, indent) {
   row.title = ch.orig_path ? `${ch.orig_path} → ${ch.path}` : ch.path;
   row.append(el('span', 'label', name));
   if (ch.orig_path) row.append(el('span', 'dir', '← ' + ch.orig_path.split('/').pop()));
+  if (ch.status === 'unchanged') return row;
   const badge = el('span', 'badge', BADGE[ch.status] || '•');
   badge.title = BADGE_TITLE[ch.status] || ch.status;
   row.append(badge);
   return row;
+}
+
+// kattintás: megnyitás; Shift: tartomány kijelölése; Ctrl: egy fájl hozzáadása vagy elvétele
+function fileClick(e, repo, ch, row) {
+  const key = row.dataset.key;
+  const prefix = `work|${repo.path}|`;
+  if (e.shiftKey && state.anchor) {
+    const rows = [...document.querySelectorAll('#tree .row.file')];
+    const a = rows.findIndex(r => r.dataset.key === state.anchor);
+    const b = rows.indexOf(row);
+    if (a >= 0 && b >= 0) {
+      state.multi = new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(r => r.dataset.key).filter(k => k.startsWith(prefix)));
+      markMulti();
+      return;
+    }
+  }
+  if (e.ctrlKey || e.metaKey) {
+    const s = state.selected;
+    if (!state.multi.size && s && s.kind === 'work' && s.repo === repo.path) state.multi.add(prefix + s.path);
+    if (state.multi.has(key)) state.multi.delete(key); else state.multi.add(key);
+    state.anchor = key;
+    markMulti();
+    return;
+  }
+  state.multi.clear();
+  state.anchor = key;
+  markMulti();
+  openFile(repo.path, ch);
+}
+
+function markMulti() {
+  document.querySelectorAll('#tree .row.file').forEach(r => r.classList.toggle('multi', state.multi.has(r.dataset.key)));
 }
 
 function isSelected(kind, repo, path, sha) {
@@ -852,23 +935,25 @@ async function setBase(repoPath, name) {
   if (state.activeRepo === repoPath) loadHistory(false);
 }
 
-// ---------- pull request nézet kapcsoló ----------
-async function compareClick(e, repo, anchor) {
-  if (!repo.compare) {
-    const info = await api.set_compare(repo.path, true);
-    window.liteDiff.onReposChanged([info]);
-    return;
+// ---------- nézetek (pull request, minden fájl) a repó jobbklikk-menüjében ----------
+async function setCompare(repo, on) {
+  const info = await api.set_compare(repo.path, on);
+  window.liteDiff.onReposChanged([info]);
+}
+
+function viewItems(e, repo) {
+  const at = { getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY }) };
+  const items = [];
+  if (repo.compare) {
+    items.push({ info: true, label: `⇄ Összevetés: ${shortRef(repo.compare.base || '?')} (${repo.compare.source})` });
+    items.push({ label: '⎇ Alapág választása…', onClick: () => pickBase(repo.path, at) });
+    items.push({ label: '✕ Pull request nézet kikapcsolása', onClick: () => setCompare(repo, false) });
+  } else {
+    items.push({ label: '⇄ Pull request nézet', onClick: () => setCompare(repo, true) });
   }
-  const r = anchor.getBoundingClientRect();
-  showContextMenu(r.left, r.bottom + 2, [
-    { info: true, label: `Összevetés: ${shortRef(repo.compare.base || '?')} (${repo.compare.source})` },
-    '-',
-    { label: '⎇ Alapág választása…', onClick: () => pickBase(repo.path, anchor) },
-    { label: '✕ Pull request nézet kikapcsolása', onClick: async () => {
-      const info = await api.set_compare(repo.path, false);
-      window.liteDiff.onReposChanged([info]);
-    } },
-  ]);
+  if (state.allFiles.has(repo.path)) items.push({ label: '✕ Minden fájl nézet kikapcsolása', onClick: () => setAllFiles(repo, false) });
+  else items.push({ label: '▤ Minden fájl nézet', onClick: () => setAllFiles(repo, true) });
+  return items;
 }
 
 // ---------- jobbklikk-menük ----------
@@ -908,7 +993,8 @@ function applyRepoResult(res) {
 
 async function repoMenu(e, repo) {
   const commitItem = { label: '✔️ Commit…', onClick: () => commitDialog(repo) };
-  const menu = showContextMenu(e.clientX, e.clientY, [{ info: true, label: 'Statisztika betöltése' }, '-', commitItem]);
+  const views = viewItems(e, repo);
+  const menu = showContextMenu(e.clientX, e.clientY, [{ info: true, label: 'Statisztika betöltése' }, '-', commitItem, '-', ...views]);
   const st = await api.repo_stats(repo.path);
   if (ctxMenu !== menu) return;
   const items = [];
@@ -922,6 +1008,7 @@ async function repoMenu(e, repo) {
     const label = st.upstream ? `⬆️ Push (${st.ahead} commit)` : '⬆️ Push (új ág)';
     items.push({ label, onClick: () => doPush(repo) });
   }
+  items.push('-', ...views);
   fillContextMenu(menu, items);
 }
 
@@ -973,30 +1060,58 @@ async function doPush(repo) {
 }
 
 function fileMenu(e, repo, ch) {
-  showContextMenu(e.clientX, e.clientY, [
-    { label: '↶ Visszaállítás', danger: true, onClick: () => revertFile(repo, ch) },
-    { label: '📋 Teljes útvonal másolása', onClick: async () => {
-      const res = await api.copy_path(repo.path, ch.path);
-      if (res.ok) flash('Kimásolva: ' + res.path); else alert(res.error);
-    } },
-  ]);
+  const prefix = `work|${repo.path}|`;
+  let targets = [ch];
+  if (state.multi.has(prefix + ch.path) && state.multi.size > 1) {
+    // a kijelölt fájlok mindegyikére vonatkozik
+    const paths = new Set([...state.multi].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)));
+    targets = repoEntries(repo).filter(c => paths.has(c.path));
+  } else if (state.multi.size) {
+    state.multi.clear();
+    markMulti();
+  }
+  const many = targets.length > 1;
+  const revertable = targets.filter(c => c.status !== 'unchanged');
+  const items = [];
+  if (many) items.push({ info: true, label: `${targets.length} fájl kijelölve` }, '-');
+  if (revertable.length) {
+    items.push({ label: revertable.length > 1 ? `↶ Visszaállítás (${revertable.length} fájl)` : '↶ Visszaállítás', danger: true, onClick: () => revertFiles(repo, revertable) });
+  }
+  items.push({ label: many ? '📋 Teljes útvonalak másolása' : '📋 Teljes útvonal másolása', onClick: async () => {
+    const res = await api.copy_paths(repo.path, targets.map(c => c.path));
+    if (res.ok) flash(many ? `Kimásolva: ${res.count} útvonal` : 'Kimásolva: ' + res.path); else alert(res.error);
+  } });
+  showContextMenu(e.clientX, e.clientY, items);
 }
 
-async function revertFile(repo, ch) {
-  const name = ch.path.split('/').pop();
+async function revertFiles(repo, list) {
   if (repo.compare) {
     alert('Pull request nézetben a visszaállítás nem elérhető. Kapcsold ki a nézetet, és ott állítsd vissza a commitolatlan változást.');
     return;
   }
-  const what = ch.status === 'new' ? 'A fájl törlődik.' : 'A módosításai elvesznek.';
-  if (!confirm(`Biztosan visszaállítod a(z) ${name} fájlt?\n\n${what}`)) return;
+  let question;
+  if (list.length === 1) {
+    const what = list[0].status === 'new' ? 'A fájl törlődik.' : 'A módosításai elvesznek.';
+    question = `Biztosan visszaállítod a(z) ${list[0].path.split('/').pop()} fájlt?\n\n${what}`;
+  } else {
+    const shown = list.slice(0, 15).map(c => '• ' + c.path).join('\n');
+    const rest = list.length > 15 ? `\n+ még ${list.length - 15} fájl` : '';
+    question = `Biztosan visszaállítod ezt a(z) ${list.length} fájlt?\n\n${shown}${rest}\n\nAz új fájlok törlődnek, a többi módosításai elvesznek.`;
+  }
+  if (!confirm(question)) return;
   const cur = state.current;
-  if (cur && cur.mode === 'work' && cur.repo === repo.path && cur.change.path === ch.path && diffEditor.getModel()) {
+  if (cur && cur.mode === 'work' && cur.repo === repo.path && list.some(c => c.path === cur.change.path) && diffEditor.getModel()) {
     cur.savedVersion = diffEditor.getModel().modified.getAlternativeVersionId();
   }
-  const res = await api.revert_file(repo.path, ch.path, ch.status, ch.orig_path);
-  if (!res.ok) { alert('A visszaállítás nem sikerült:\n\n' + res.error); return; }
-  applyRepoResult(res);
+  const errors = [];
+  let last = null;
+  for (const c of list) {
+    const res = await api.revert_file(repo.path, c.path, c.status, c.orig_path);
+    if (res.ok) last = res; else errors.push(`${c.path}: ${res.error}`);
+  }
+  state.multi.clear();
+  if (last) applyRepoResult(last); else renderTree();
+  if (errors.length) alert('A visszaállítás nem sikerült:\n\n' + errors.join('\n'));
 }
 
 function commitDialog(repo) {
@@ -1072,6 +1187,7 @@ window.liteDiff = {
       if (i < 0) continue;
       const before = state.repos[i];
       state.repos[i] = info;
+      if (state.allFiles.has(info.path) && (before.head !== info.head || before.branch !== info.branch)) loadTracked(info.path);
       if (before.head !== info.head || before.branch !== info.branch || before.upstream !== info.upstream) {
         // nem aktív repó listája elavult: megnyitáskor még látszik, és a háttérben frissül
         if (info.path === state.activeRepo) historyChanged = true; else if (state.historyCache.has(info.path)) state.historyCache.get(info.path).stale = true;

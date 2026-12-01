@@ -256,12 +256,21 @@ class Api:
         return {"ok": True, "repo": self._repo_info(repo)}
 
     def copy_path(self, repo: str, path: str) -> dict:
-        full = os.path.normpath(os.path.join(repo, path))
+        return self.copy_paths(repo, [path])
+
+    def copy_paths(self, repo: str, paths: list[str]) -> dict:
+        fulls = [os.path.normpath(os.path.join(repo, p)) for p in paths]
         try:
-            actions.copy_to_clipboard(full)
+            actions.copy_to_clipboard("\r\n".join(fulls))
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
-        return {"ok": True, "path": full}
+        return {"ok": True, "path": fulls[0] if len(fulls) == 1 else "", "count": len(fulls)}
+
+    def all_files(self, repo: str) -> dict:
+        try:
+            return {"ok": True, "files": gitops.tracked_files(repo)}
+        except gitops.GitError as exc:
+            return {"ok": False, "error": str(exc)}
 
     # --- fájlok ---
     def open_file(self, repo: str, path: str, orig_path: str | None, status: str, base_rev: str | None = None) -> dict:
