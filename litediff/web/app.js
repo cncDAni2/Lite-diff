@@ -63,6 +63,7 @@ async function start() {
   renderTree();
   loadHistory(true);
   setTimeout(prefetchHistories, 2000);
+  setTimeout(checkUpdate, 1500);
 }
 
 // indulás után a háttérben, egymás után, kis szünetekkel lekérjük a többi repó commitlistáját is,
@@ -87,11 +88,26 @@ async function prefetchHistories() {
   }
 }
 
+// csak színezés kell: nincs hibaellenőrzés, így nincsenek piros hullámvonalak és piros jelek a görgetősávon,
+// amik a törölt sorokkal összetéveszthetők
+function disableDiagnostics(monaco) {
+  const ts = monaco.languages.typescript;
+  const off = { noSemanticValidation: true, noSyntaxValidation: true, noSuggestionDiagnostics: true };
+  try { ts.typescriptDefaults.setDiagnosticsOptions(off); ts.javascriptDefaults.setDiagnosticsOptions(off); } catch (e) {}
+  try { monaco.languages.json.jsonDefaults.setDiagnosticsOptions({ validate: false }); } catch (e) {}
+  for (const name of ['cssDefaults', 'scssDefaults', 'lessDefaults']) {
+    try { monaco.languages.css[name].setOptions({ ...monaco.languages.css[name].options, validate: false }); } catch (e) {}
+  }
+  // minden más forrásból jövő jelölő is elmarad
+  monaco.editor.setModelMarkers = () => {};
+}
+
 function loadMonaco() {
   return new Promise(resolve => {
     require.config({ paths: { vs: 'vendor/vs' } });
     require(['vs/editor/editor.main'], () => {
       monacoRef = window.monaco;
+      disableDiagnostics(monacoRef);
       diffEditor = monacoRef.editor.createDiffEditor($('editor'), {
         theme: 'vs-dark',
         automaticLayout: true,
@@ -125,6 +141,7 @@ function loadMonaco() {
 
 // ---------- gombok, billentyűk, elválasztók ----------
 function setupButtons() {
+  setupHoverBelow();
   $('btn-add').onclick = async () => {
     const added = await api.add_repo_dialog();
     if (added.length) {
@@ -162,12 +179,49 @@ function setupButtons() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveCurrent(); }
     else if (e.key === 'F7') { e.preventDefault(); goToChange(e.shiftKey ? -1 : 1); }
   });
+  // fájlkereső; a rögzítési fázisban, hogy a Monaco és a böngésző (újratöltés) ne kapja meg
+  window.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
+      e.preventDefault();
+      e.stopPropagation();
+      fileSearch();
+    }
+  }, true);
   $('tree').addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); stepFile('#tree', e.key === 'ArrowDown' ? 1 : -1); }
   });
   $('commits').addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); stepFile('#commits', e.key === 'ArrowDown' ? 1 : -1); }
   });
+}
+
+// A Monaco saját tooltipjei (pl. a Ctrl+F keresőablak gombjain) a gomb fölé, rá is kerülhetnek: ilyenkor az egér
+// a tooltipre kerül, az eltűnik, újra megjelenik, és villog. Ezért mindig a gomb alá tesszük őket.
+function setupHoverBelow() {
+  let target = null;
+  document.addEventListener('mouseover', e => {
+    target = e.target.closest('.monaco-editor .button, .monaco-editor .monaco-custom-toggle, .monaco-editor [aria-label]');
+  }, true);
+  const place = view => {
+    if (!target || !target.isConnected || !view.querySelector('.workbench-hover')) return;
+    const r = target.getBoundingClientRect();
+    const parent = view.offsetParent ? view.offsetParent.getBoundingClientRect() : { top: 0, left: 0 };
+    const w = view.offsetWidth;
+    const left = Math.max(4, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 4));
+    const top = Math.round(r.bottom + 6 - parent.top) + 'px';
+    const leftPx = Math.round(left - parent.left) + 'px';
+    if (view.style.top === top && view.style.left === leftPx && view.style.bottom === 'auto') return;  // ne legyen végtelen ciklus
+    view.style.top = top;
+    view.style.left = leftPx;
+    view.style.bottom = 'auto';
+  };
+  new MutationObserver(muts => {
+    for (const m of muts) {
+      const node = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+      const view = node && node.closest('.context-view');
+      if (view) place(view);
+    }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
 }
 
 function setupSplitter() {
@@ -944,16 +998,123 @@ async function setCompare(repo, on) {
 function viewItems(e, repo) {
   const at = { getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY }) };
   const items = [];
+  if (state.allFiles.has(repo.path)) items.push({ label: '✕ Minden fájl mutatása kikapcsolása', onClick: () => setAllFiles(repo, false) });
+  else items.push({ label: '▤ Minden fájl mutatása', onClick: () => setAllFiles(repo, true) });
   if (repo.compare) {
+    items.push({ label: '✕ Pull request nézet kikapcsolása', onClick: () => setCompare(repo, false) });
     items.push({ info: true, label: `⇄ Összevetés: ${shortRef(repo.compare.base || '?')} (${repo.compare.source})` });
     items.push({ label: '⎇ Alapág választása…', onClick: () => pickBase(repo.path, at) });
-    items.push({ label: '✕ Pull request nézet kikapcsolása', onClick: () => setCompare(repo, false) });
   } else {
     items.push({ label: '⇄ Pull request nézet', onClick: () => setCompare(repo, true) });
   }
-  if (state.allFiles.has(repo.path)) items.push({ label: '✕ Minden fájl nézet kikapcsolása', onClick: () => setAllFiles(repo, false) });
-  else items.push({ label: '▤ Minden fájl nézet', onClick: () => setAllFiles(repo, true) });
   return items;
+}
+
+// ---------- fájlkereső (Ctrl+Shift+R: minden repó; a repó jobbklikk-menüje: csak az a repó) ----------
+async function fileSearch(onlyRepo = null) {
+  closeContextMenu();
+  closeBranchMenu();
+  const repos = state.repos.filter(r => !onlyRepo || r.path === onlyRepo);
+  if (!repos.length) return;
+  const menu = el('div', 'branch-menu file-search');
+  branchMenu = menu;
+  const filter = el('input', 'branch-filter');
+  filter.placeholder = onlyRepo ? `Fájl keresése: ${repos[0].name}` : 'Fájl keresése minden repóban (fájlnév vagy útvonal része)';
+  const list = el('div', 'branch-list');
+  list.append(el('div', 'branch-info', 'Betöltés'));
+  menu.append(filter, list);
+  document.body.append(menu);
+  menu.addEventListener('mousedown', e => e.stopPropagation());
+  filter.focus();
+
+  // a követett fájlok és a változások (új, nem követett fájlok is) egy listában
+  const all = [];
+  await Promise.all(repos.map(async repo => {
+    const res = await api.all_files(repo.path);
+    const byPath = new Map(repo.changes.map(c => [c.path, c]));
+    const paths = new Set(res.ok ? res.files : []);
+    for (const c of repo.changes) paths.add(c.path);
+    for (const path of paths) {
+      const slash = path.lastIndexOf('/');
+      const name = path.slice(slash + 1);
+      all.push({ repo, path, name, dir: slash >= 0 ? path.slice(0, slash) : '', change: byPath.get(path) || null });
+    }
+  }));
+  if (branchMenu !== menu) return;
+  const multiRepo = repos.length > 1;
+  const LIMIT = 300;
+  // csak a fájlnévben keres (filesearch.js): egybefüggő, szóelejes, végül szétszórt találatok
+  const find = window.liteSearch.createSearcher(all, f => f.name, window.fzf.Fzf);
+
+  const render = () => {
+    list.innerHTML = '';
+    if (!filter.value.trim()) { list.append(el('div', 'branch-info', `${all.length} fájl. Kezdj el gépelni.`)); return; }
+    const hits = find(filter.value);
+    for (const { item: f, positions } of hits.slice(0, LIMIT)) {
+      const item = el('div', 'branch-item fs-item' + (f.change ? ' status-' + f.change.status : ''));
+      item.title = (multiRepo ? f.repo.name + ': ' : '') + f.path;
+      item.append(highlightName(f.name, positions), el('span', 'fs-dir', (multiRepo ? f.repo.name + ' · ' : '') + f.dir));
+      if (f.change) item.append(el('span', 'fs-badge', BADGE[f.change.status] || '•'));
+      item.onclick = () => { closeBranchMenu(); revealFile(f.repo, f.path, f.change); };
+      list.append(item);
+    }
+    if (!hits.length) list.append(el('div', 'branch-info', 'Nincs találat.'));
+    else if (hits.length > LIMIT) list.append(el('div', 'branch-info', `+${hits.length - LIMIT} további találat, pontosíts.`));
+    const first = list.querySelector('.branch-item');
+    if (first) first.classList.add('active');
+  };
+  filter.addEventListener('input', render);
+  filter.addEventListener('keydown', e => {
+    const items = [...list.querySelectorAll('.branch-item')];
+    let i = items.findIndex(x => x.classList.contains('active'));
+    if (e.key === 'Escape') closeBranchMenu();
+    else if (e.key === 'Enter' && items[i]) items[i].click();
+    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
+      e.preventDefault();
+      if (items[i]) items[i].classList.remove('active');
+      i = Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+      items[i].classList.add('active');
+      items[i].scrollIntoView({ block: 'nearest' });
+    }
+  });
+  render();
+}
+
+// a fájlnév a talált betűk kiemelésével
+function highlightName(name, positions) {
+  const span = el('span', 'fs-name');
+  let run = '', hl = false;
+  const flush = () => { if (run) span.append(hl ? el('span', 'fs-hl', run) : document.createTextNode(run)); run = ''; };
+  for (let i = 0; i < name.length; i++) {
+    const h = positions.has(i);
+    if (h !== hl) { flush(); hl = h; }
+    run += name[i];
+  }
+  flush();
+  return span;
+}
+
+// a fájl megnyitása és megmutatása a fában: ha nem változott, bekapcsolja a minden fájl nézetet, és kinyitja a mappáit
+async function revealFile(repo, path, change) {
+  if (!change && !state.allFiles.has(repo.path)) {
+    state.allFiles.add(repo.path);
+    localStorage.setItem('allFiles', JSON.stringify([...state.allFiles]));
+    await loadTracked(repo.path);
+  }
+  state.collapsed.delete('repo:' + repo.path);
+  const parts = path.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const key = 'dir:' + repo.path + '|' + parts.slice(0, i).join('/');
+    state.collapsed.delete(key);
+    state.opened.add(key);
+  }
+  persistCollapsed();
+  await openFile(repo.path, change || { path, status: 'unchanged', orig_path: null });
+  renderTree();
+  markSelected();
+  const key = 'work|' + repo.path + '|' + path;
+  const row = [...document.querySelectorAll('#tree .row.file')].find(r => r.dataset.key === key);
+  if (row) row.scrollIntoView({ block: 'center' });
 }
 
 // ---------- jobbklikk-menük ----------
@@ -982,6 +1143,7 @@ function fillContextMenu(menu, items) {
   for (const item of items) {
     if (item === '-') { menu.append(el('div', 'ctx-sep')); continue; }
     const row = el('div', 'ctx-item' + (item.info ? ' info' : '') + (item.danger ? ' danger' : ''), item.label);
+    if (item.hint) row.append(el('span', 'ctx-hint', item.hint));
     if (!item.info) row.onclick = () => { closeContextMenu(); item.onClick(); };
     menu.append(row);
   }
@@ -992,23 +1154,25 @@ function applyRepoResult(res) {
 }
 
 async function repoMenu(e, repo) {
-  const commitItem = { label: '✔️ Commit…', onClick: () => commitDialog(repo) };
+  const commitItem = { label: '✔️ Commit/push…', onClick: () => commitDialog(repo) };
   const views = viewItems(e, repo);
-  const menu = showContextMenu(e.clientX, e.clientY, [{ info: true, label: 'Statisztika betöltése' }, '-', commitItem, '-', ...views]);
+  const searchItem = { label: '🔍 Fájl keresés', hint: 'Ctrl+Shift+R', onClick: () => fileSearch(repo.path) };
+  const menu = showContextMenu(e.clientX, e.clientY,
+    [...views, '-', { info: true, label: '+/− sor statisztika betöltése' }, commitItem, '-', searchItem]);
   const st = await api.repo_stats(repo.path);
   if (ctxMenu !== menu) return;
-  const items = [];
+  const items = [...views, '-'];
   if (!st.ok) items.push({ info: true, label: st.error });
   else {
     items.push({ info: true, label: `+${st.added}  −${st.deleted} sor (commitolatlan)` });
     if (st.behind) items.push({ info: true, label: `↓ ${st.behind} commit a távoliban (pull kell)` });
   }
-  items.push('-', commitItem);
+  items.push(commitItem);
   if (st.ok && (st.ahead > 0 || !st.upstream)) {
     const label = st.upstream ? `⬆️ Push (${st.ahead} commit)` : '⬆️ Push (új ág)';
     items.push({ label, onClick: () => doPush(repo) });
   }
-  items.push('-', ...views);
+  items.push('-', searchItem);
   fillContextMenu(menu, items);
 }
 
@@ -1123,7 +1287,7 @@ function commitDialog(repo) {
   const status = el('div', 'dialog-status', 'Minden commitolatlan változás bekerül a commitba.');
   const buttons = el('div', 'dialog-buttons');
   const btnCommit = el('button', 'primary', 'Commit');
-  const btnPush = el('button', 'primary', 'Push');
+  const btnPush = el('button', 'primary', 'Commit&Push');
   btnPush.title = 'Commit, majd push';
   const btnCancel = el('button', '', 'Mégse');
   buttons.append(btnCancel, btnCommit, btnPush);
@@ -1154,6 +1318,48 @@ function commitDialog(repo) {
     if (e.key === 'Escape') close();
     else if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); run(false); }
   });
+}
+
+// ---------- frissítés ----------
+// induláskor megnézi a GitHubon a legutóbbi kiadást; ha újabb, felajánlja az EXE cseréjét
+async function checkUpdate() {
+  let info;
+  try { info = await api.check_update(); } catch (e) { return; }
+  if (info) updateDialog(info);
+}
+
+function updateDialog(info) {
+  const overlay = el('div', 'overlay');
+  const box = el('div', 'dialog');
+  const title = el('div', 'dialog-title', 'Új verzió elérhető');
+  const text = el('div', '', `LiteDiff ${info.version} (most: ${info.current})`);
+  const notes = el('div', 'dialog-notes', info.notes || '');
+  const status = el('div', 'dialog-status', '');
+  const buttons = el('div', 'dialog-buttons');
+  const btnCancel = el('button', '', 'Mégsem');
+  const btnUpdate = el('button', 'primary', 'Frissítés');
+  buttons.append(btnCancel, btnUpdate);
+  box.append(title, text);
+  if (info.notes) box.append(notes);
+  box.append(status, buttons);
+  overlay.append(box);
+  document.body.append(overlay);
+  btnUpdate.focus();
+  const close = () => overlay.remove();
+  btnCancel.onclick = close;
+  btnUpdate.onclick = async () => {
+    btnUpdate.disabled = btnCancel.disabled = true;
+    const mb = info.size ? ` (${(info.size / 1048576).toFixed(1)} MB)` : '';
+    status.textContent = `Letöltés${mb}, utána a LiteDiff újraindul.`;
+    const res = await api.apply_update(info.url, info.size || 0);
+    if (!res.ok) {
+      btnUpdate.disabled = btnCancel.disabled = false;
+      status.textContent = 'A frissítés nem sikerült: ' + res.error;
+      return;
+    }
+    status.textContent = 'Kész, újraindítás.';
+  };
+  overlay.addEventListener('keydown', e => { if (e.key === 'Escape' && !btnCancel.disabled) close(); });
 }
 
 let flashTimer = null;

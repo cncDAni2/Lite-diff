@@ -47,6 +47,9 @@
       <div id="placeholder">Válassz egy fájlt a bal oldali listából.</div>
     </main>
   </div>
+  <!-- a Monaco AMD-betöltője előtt, hogy az fzf a window.fzf-be kerüljön, ne névtelen AMD-modulnak -->
+  <script src="vendor/fzf/fzf.umd.js"></script>
+  <script>document.write('<script src="filesearch.js?v=' + Date.now() + '"><\/script>');</script>
   <script src="vendor/vs/loader.js"></script>
   <script>document.write('<script src="app.js?v=' + Date.now() + '"><\/script>');</script>
 </body>

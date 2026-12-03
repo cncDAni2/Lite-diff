@@ -12,11 +12,14 @@ from pathlib import Path
 
 import webview
 
+from litediff import __version__
 from litediff import gitops
 from litediff import gitops_actions as actions
 from litediff import history
+from litediff import updater
 
 APP_NAME = "LiteDiff"
+APP_TITLE = f"{APP_NAME} {__version__}"
 WEB_DIR = Path(__file__).resolve().parent / "web"
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / APP_NAME
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -309,6 +312,25 @@ class Api:
                 self._watched_mtime = mtime
         return {"ok": True, "mtime": mtime}
 
+    # --- frissítés ---
+    def app_info(self) -> dict:
+        return {"name": APP_NAME, "version": __version__, "title": APP_TITLE}
+
+    def check_update(self) -> dict | None:
+        """Csak az EXE-változat frissít magától; forrásból futtatva nincs mit cserélni."""
+        if not updater.is_frozen() and "--check-update" not in sys.argv:
+            return None
+        return updater.check()
+
+    def apply_update(self, url: str, size: int = 0) -> dict:
+        try:
+            updater.apply(url, size)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if self._window:
+            threading.Timer(0.3, self._window.destroy).start()
+        return {"ok": True}
+
     def get_layout(self) -> dict:
         return self._cfg.get("layout", {})
 
@@ -397,12 +419,14 @@ def main() -> None:    # kisebb memória: GPU-folyamat nélkül, egyetlen megjel
         "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess",
     )
     # a régi kódot ne a gyorsítótárból töltse be a WebView2
+    updater.wait_for_pid(sys.argv)  # frissítés után: az előző példány előbb lépjen ki
+    updater.cleanup_old()
     shutil.rmtree(CONFIG_DIR / "webview" / "EBWebView" / "Default" / "Cache", ignore_errors=True)
     _set_app_id()
     api = Api()
     layout = api.get_layout()
     window = webview.create_window(
-        APP_NAME,
+        APP_TITLE,
         url=str(WEB_DIR / "index.html"),
         js_api=api,
         width=layout.get("width", 1500),
