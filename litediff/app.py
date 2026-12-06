@@ -13,9 +13,11 @@ from pathlib import Path
 import webview
 
 from litediff import __version__
+from litediff import cli
 from litediff import gitops
 from litediff import gitops_actions as actions
 from litediff import history
+from litediff import instance
 from litediff import updater
 
 APP_NAME = "LiteDiff"
@@ -43,17 +45,21 @@ def save_config(cfg: dict) -> None:
 
 
 class Api:
-    def __init__(self) -> None:
+    def __init__(self, request: dict | None = None) -> None:
         self._window: webview.Window | None = None
         self._lock = threading.Lock()
         self._cfg = load_config()
         self._cfg.setdefault("repos", [])
         self._cfg.setdefault("compare", {})
         self._cfg.setdefault("base_override", {})
+        self._temp: list[str] = []  # ideiglenes repók: parancssorból megnyitott fájl repója, nem kerül a mentett listába
         self._signatures: dict[str, str] = {}
         self._base_cache: dict[tuple, dict] = {}
         self._watched: tuple[str, str] | None = None
         self._watched_mtime = 0.0
+        self._pending: dict | None = request  # megnyitási kérés, amíg a felület el nem készül
+        self._ui_ready = False
+        self._hwnd = 0  # az ablak natív azonosítója (az előtérbe hozáshoz; a megjelenéskor jegyezzük fel)
 
     def _attach(self, window: webview.Window) -> None:
         self._window = window
@@ -62,9 +68,13 @@ class Api:
         save_config(self._cfg)
 
     # --- repók ---
+    def _all_repos(self) -> list[str]:
+        """A mentett és az ideiglenes repók (a hívó tartja a zárat)."""
+        return list(self._cfg["repos"]) + [r for r in self._temp if r not in self._cfg["repos"]]
+
     def repos(self) -> list[dict]:
         with self._lock:
-            repos = list(self._cfg["repos"])
+            repos = self._all_repos()
         return [self._repo_info(r) for r in repos]
 
     def repo(self, repo: str) -> dict:
@@ -93,7 +103,7 @@ class Api:
     def _repo_info(self, repo: str) -> dict:
         info = {"path": repo, "name": os.path.basename(repo), "branch": "?", "head": "", "upstream": "",
                 "upstream_name": "", "ahead": None, "behind": None,
-                "changes": [], "error": None, "compare": None}
+                "changes": [], "error": None, "compare": None, "temp": repo in self._temp}
         if not os.path.isdir(repo):
             info["error"] = "A mappa nem található."
             return info
@@ -123,6 +133,9 @@ class Api:
         added = []
         for found in gitops.find_repos(result[0]):
             with self._lock:
+                found = self._known_repo(found) or found
+                if found in self._temp:  # ideiglenesből mentett lesz
+                    self._temp.remove(found)
                 if found not in self._cfg["repos"]:
                     self._cfg["repos"].append(found)
                     added.append(found)
@@ -136,7 +149,24 @@ class Api:
             if repo in self._cfg["repos"]:
                 self._cfg["repos"].remove(repo)
                 self._save()
+            if repo in self._temp:
+                self._temp.remove(repo)
             self._signatures.pop(repo, None)
+
+    def keep_repo(self, repo: str) -> dict:
+        """Ideiglenes repó felvétele a mentett listába."""
+        with self._lock:
+            if repo in self._temp:
+                self._temp.remove(repo)
+            if repo not in self._cfg["repos"]:
+                self._cfg["repos"].append(repo)
+                self._save()
+        return self._repo_info(repo)
+
+    def _known_repo(self, root: str) -> str | None:
+        """A listában (mentett vagy ideiglenes) lévő repó pontos útvonala, kis-/nagybetűtől és elválasztótól függetlenül."""
+        key = os.path.normcase(os.path.normpath(root))
+        return next((r for r in self._all_repos() if os.path.normcase(os.path.normpath(r)) == key), None)
 
     def reorder_repos(self, order: list[str]) -> None:
         with self._lock:
@@ -275,6 +305,61 @@ class Api:
         except gitops.GitError as exc:
             return {"ok": False, "error": str(exc)}
 
+    # --- parancssorból megnyitott fájlok ---
+    def take_open_request(self) -> dict | None:
+        """A felület induláskor kéri le; ettől kezdve az új kéréseket azonnal megkapja."""
+        with self._lock:
+            self._ui_ready = True
+            request, self._pending = self._pending, None
+        return request
+
+    def _on_request(self, request: dict | None) -> None:
+        """Egy újabb indítás kérése (a pipe szálán): az ablak előtérbe, a fájl megnyitása."""
+        if self._hwnd:
+            instance.bring_to_front(self._hwnd)
+        if not request:
+            return
+        with self._lock:
+            ready = self._ui_ready
+            if not ready:
+                self._pending = request  # a felület még töltődik: induláskor lekéri
+        if ready and self._window:
+            self._window.evaluate_js(f"window.liteDiff && window.liteDiff.openPath({json.dumps(request)})")
+
+    def locate(self, file: str) -> dict:
+        """Melyik repóban van a fájl. Ha a repó nincs a listában, ideiglenes repóként felveszi (csak erre a munkamenetre)."""
+        file = os.path.normpath(file)
+        found = gitops.locate(file)
+        if not found:
+            if not os.path.isfile(file):
+                return {"ok": False, "error": f"A fájl nem található:\n{file}"}
+            return {"ok": True, "file": file, "repo": None}
+        root, rel = found
+        with self._lock:
+            repo = self._known_repo(root)
+            added = repo is None
+            if added:
+                repo = root
+                self._temp.append(repo)
+        info = self._repo_info(repo)
+        fold = (lambda p: p.lower()) if os.name == "nt" else (lambda p: p)
+        change = next((c for c in info["changes"] if fold(c["path"]) == fold(rel)), None)
+        if change:
+            rel = change["path"]
+        elif not os.path.isfile(file):
+            return {"ok": False, "error": f"A fájl nem található:\n{file}", "repo": info if added else None}
+        return {"ok": True, "file": file, "repo": info, "path": rel, "change": change, "added": added}
+
+    def open_path(self, file: str) -> dict:
+        """Repón kívüli fájl: a lemezen lévő tartalom; a figyelő ugyanúgy nézi, mint a repók fájljait."""
+        folder, name = os.path.split(os.path.normpath(file))
+        cur = gitops.current(folder, name)
+        with self._lock:
+            self._watched = (folder, name)
+            self._watched_mtime = cur["mtime"]
+        return {"original": cur["text"], "modified": cur["text"], "binary": cur["binary"], "exists": cur["exists"],
+                "bom": cur["bom"], "mtime": cur["mtime"], "folder": folder, "name": name}
+
     # --- fájlok ---
     def open_file(self, repo: str, path: str, orig_path: str | None, status: str, base_rev: str | None = None) -> dict:
         orig_text, orig_binary = gitops.original(repo, path, orig_path, status, base_rev or "HEAD")
@@ -364,7 +449,7 @@ class Api:
         if not self._window:
             return
         with self._lock:
-            repos = list(self._cfg["repos"])
+            repos = self._all_repos()
             watched = self._watched
             watched_mtime = self._watched_mtime
         changed = []
@@ -397,6 +482,14 @@ def _set_app_id() -> None:
         pass
 
 
+def _on_shown(api: Api, window: webview.Window) -> None:
+    try:
+        api._hwnd = window.native.Handle.ToInt64()
+    except Exception as exc:
+        print("ablakazonosító hiba:", exc, file=sys.stderr)
+    _apply_icon(window)
+
+
 def _apply_icon(window: webview.Window) -> None:
     try:
         hwnd = ctypes.c_void_p(window.native.Handle.ToInt64())
@@ -412,18 +505,36 @@ def _apply_icon(window: webview.Window) -> None:
         print("ikon hiba:", exc, file=sys.stderr)
 
 
-def main() -> None:    # kisebb memória: GPU-folyamat nélkül, egyetlen megjelenítő folyamattal
+def _single_instance(request: dict | None):
+    """(listener, kilépés-e). Ha már fut egy LiteDiff, átadja neki a kérést, és ez a folyamat kiléphet.
+
+    Frissítés után (--wait-pid) a régi példány épp kilép: neki nem adjuk át, a pipe-ot a háttérszál veszi át később.
+    """
+    listener = instance.claim()
+    if listener or "--wait-pid" in sys.argv:
+        return listener, False
+    if instance.send(request):
+        return None, True
+    return instance.claim(), False  # a futó példány közben kilépett, vagy nem válaszolt
+
+
+def main() -> None:
+    request = cli.parse_args(sys.argv[1:])
+    updater.wait_for_pid(sys.argv)  # frissítés után: az előző példány előbb lépjen ki
+    listener, forwarded = _single_instance(request)
+    if forwarded:
+        return
+    # kisebb memória: GPU-folyamat nélkül, egyetlen megjelenítő folyamattal
     os.environ.setdefault(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
         "--disable-gpu --in-process-gpu --renderer-process-limit=1 --disable-background-networking "
         "--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,SpareRendererForSitePerProcess",
     )
-    # a régi kódot ne a gyorsítótárból töltse be a WebView2
-    updater.wait_for_pid(sys.argv)  # frissítés után: az előző példány előbb lépjen ki
     updater.cleanup_old()
+    # a régi kódot ne a gyorsítótárból töltse be a WebView2
     shutil.rmtree(CONFIG_DIR / "webview" / "EBWebView" / "Default" / "Cache", ignore_errors=True)
     _set_app_id()
-    api = Api()
+    api = Api(request)
     layout = api.get_layout()
     window = webview.create_window(
         APP_TITLE,
@@ -437,9 +548,10 @@ def main() -> None:    # kisebb memória: GPU-folyamat nélkül, egyetlen megjel
         text_select=True,
     )
     api._attach(window)
-    window.events.shown += lambda: _apply_icon(window)
+    window.events.shown += lambda: _on_shown(api, window)
     threading.Thread(target=api._watch_loop, daemon=True, name="watcher").start()
     threading.Thread(target=api._fetch_loop, daemon=True, name="fetcher").start()
+    instance.serve(listener, api._on_request)
     webview.start(gui="edgechromium", debug="--debug" in sys.argv, private_mode=False, http_server=True,
                   storage_path=str(CONFIG_DIR / "webview"))
 

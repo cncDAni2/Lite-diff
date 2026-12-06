@@ -142,3 +142,7 @@ button:disabled { opacity: .35; cursor: default; }
 .context-view .workbench-hover-container, .context-view .monaco-hover.workbench-hover { pointer-events: none; }
 .context-view .workbench-hover-pointer { display: none; }
 .fs-hl { color: #4fc1ff; font-weight: 700; }
+/* parancssorból megnyitott fájl: ideiglenes repó, a kért sor kiemelése */
+.row.repo .temp-mark { font-weight: 400; font-size: 11px; color: var(--muted); border: 1px solid #555; border-radius: 3px; padding: 0 4px; margin-left: 6px; flex-shrink: 0; }
+.monaco-editor .line-target { background: rgba(215, 186, 125, .22); }
+.monaco-editor .line-target-gutter { background: #d7ba7d; width: 3px !important; margin-left: 3px; }

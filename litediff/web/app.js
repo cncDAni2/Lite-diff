@@ -17,10 +17,10 @@ const state = {
   repos: [],                 // [{path, name, branch, head, changes, error, compare}]
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsed') || '[]')),
   selected: null,            // {kind: 'work'|'commit', repo, path, sha}
-  current: null,             // {mode: 'work'|'commit', repo, change, bom, savedVersion, readOnly, baseRev, sha}
+  current: null,             // {mode: 'work'|'commit'|'file', repo, change, bom, savedVersion, readOnly, baseRev, sha, single}
   sideBySide: localStorage.getItem('sideBySide') !== '0',
   wordWrap: localStorage.getItem('wordWrap') === '1',
-  revealPending: false,
+  revealPending: false,      // true: az első változásra ugrik; {line, end}: a megadott sorra (parancssorból)
   activeRepo: localStorage.getItem('activeRepo') || null,
   history: null,             // {repo, branch, base, base_source, commits, more}
   expanded: new Set(),       // kinyitott commitok (sha) az aktív repóban
@@ -64,6 +64,8 @@ async function start() {
   loadHistory(true);
   setTimeout(prefetchHistories, 2000);
   setTimeout(checkUpdate, 1500);
+  const request = await api.take_open_request();   // LiteDiff.exe "<fájl>" [--sor N]
+  if (request) openPath(request);
 }
 
 // indulás után a háttérben, egymás után, kis szünetekkel lekérjük a többi repó commitlistáját is,
@@ -124,10 +126,10 @@ function loadMonaco() {
         hideUnchangedRegions: { enabled: false },
       });
       diffEditor.onDidUpdateDiff(() => {
-        if (state.revealPending) {
-          state.revealPending = false;
-          goToChange(1, true);
-        }
+        const pending = state.revealPending;
+        if (!pending) return;
+        state.revealPending = false;
+        if (pending.line) revealLine(pending.line, pending.end); else goToChange(1, true);
       });
       const modifiedEditor = diffEditor.getModifiedEditor();
       modifiedEditor.addCommand(monacoRef.KeyMod.CtrlCmd | monacoRef.KeyCode.KeyS, saveCurrent);
@@ -164,7 +166,7 @@ function setupButtons() {
   $('btn-inline').onclick = () => {
     state.sideBySide = !state.sideBySide;
     localStorage.setItem('sideBySide', state.sideBySide ? '1' : '0');
-    diffEditor && diffEditor.updateOptions({ renderSideBySide: state.sideBySide });
+    applySideBySide();
   };
   $('btn-wrap').classList.toggle('on', state.wordWrap);
   $('btn-wrap').onclick = () => {
@@ -389,7 +391,13 @@ function renderTree() {
       mark.title = 'Minden fájl nézet. Jobbklikk: kikapcsolás.';
       row.append(mark);
     }
-    row.append(el('span', 'label', repo.name), branchBtn);
+    row.append(el('span', 'label', repo.name));
+    if (repo.temp) {
+      const mark = el('span', 'temp-mark', 'ideiglenes');
+      mark.title = 'Parancssorból megnyitott fájl repója: csak erre a munkamenetre került a listába. Jobbklikk: megtartás.';
+      row.append(mark);
+    }
+    row.append(branchBtn);
     if (repo.ahead || repo.behind) {
       const parts = [];
       if (repo.behind) parts.push('↓' + repo.behind);
@@ -412,7 +420,7 @@ function renderTree() {
     remove.title = 'Eltávolítás a listából (a mappához nem nyúl)';
     remove.onclick = async e => {
       e.stopPropagation();
-      if (!confirm(`Eltávolítod a(z) ${repo.name} repót a listából?`)) return;
+      if (!repo.temp && !confirm(`Eltávolítod a(z) ${repo.name} repót a listából?`)) return;
       await api.remove_repo(repo.path);
       state.repos = state.repos.filter(r => r.path !== repo.path);
       if (state.activeRepo === repo.path) setActiveRepo(state.repos.length ? state.repos[0].path : null);
@@ -702,6 +710,7 @@ function closeFile() {
   state.current = null;
   state.selected = null;
   markSelected();
+  applySideBySide();
   api.close_file();
   $('editor').classList.add('hidden');
   $('placeholder').classList.remove('hidden');
@@ -711,10 +720,12 @@ function closeFile() {
   return true;
 }
 
-function showModels(data, path, readOnly, silent) {
+// single: változás nélküli fájl egy oszlopban (a két oldal azonos); line: erre a sorra ugrik és kiemeli
+function showModels(data, path, readOnly, silent, { single = false, line = null, end = null } = {}) {
   const viewState = silent ? diffEditor.saveViewState() : null;
   const old = diffEditor.getModel();
   $('banner').classList.add('hidden');
+  applySideBySide(single);
   if (data.binary) {
     diffEditor.setModel(null);
     if (old) { old.original.dispose(); old.modified.dispose(); }
@@ -733,14 +744,45 @@ function showModels(data, path, readOnly, silent) {
   $('placeholder').classList.add('hidden');
   $('editor').classList.remove('hidden');
   if (viewState) diffEditor.restoreViewState(viewState);
-  else state.revealPending = true;
+  else if (line) {
+    // azonnal, és a diff elkészülte után még egyszer (a betoldott törölt sorok elcsúsztathatják a nézetet)
+    revealLine(line, end);
+    state.revealPending = { line, end };
+    setTimeout(() => { if (state.revealPending && state.revealPending.line === line) state.revealPending = false; }, 2000);
+  } else state.revealPending = true;
   return modified;
 }
 
-async function openFile(repoPath, change, { silent = false } = {}) {
+function applySideBySide(single = !!(state.current && state.current.single)) {
+  if (diffEditor) diffEditor.updateOptions({ renderSideBySide: state.sideBySide && !single });
+  $('btn-inline').disabled = single;
+  $('btn-inline').title = single ? 'Változás nélküli fájl: egy oszlopban látszik' : 'Egymás mellett / egy oszlopban';
+}
+
+// a megadott sorra (vagy sortartományra) görget, és kiemeli
+let lineHighlight = null;
+function revealLine(line, end = null) {
+  const model = diffEditor && diffEditor.getModel();
+  if (!model) return;
+  const editor = diffEditor.getModifiedEditor();
+  const count = model.modified.getLineCount();
+  const first = Math.max(1, Math.min(line, count));
+  const last = Math.max(first, Math.min(end || first, count));
+  if (lineHighlight) lineHighlight.clear();
+  lineHighlight = editor.createDecorationsCollection([{
+    range: new monacoRef.Range(first, 1, last, 1),
+    options: { isWholeLine: true, className: 'line-target', linesDecorationsClassName: 'line-target-gutter',
+      overviewRuler: { color: '#d7ba7d', position: monacoRef.editor.OverviewRulerLane.Full } },
+  }]);
+  editor.setPosition({ lineNumber: first, column: 1 });
+  editor.revealLinesInCenter(first, last);
+  editor.focus();
+}
+
+async function openFile(repoPath, change, { silent = false, line = null, end = null } = {}) {
   const cur = state.current;
   const same = cur && cur.mode === 'work' && cur.repo === repoPath && cur.change.path === change.path;
-  if (!silent && same) return;
+  if (!silent && same) { if (line) revealLine(line, end); return; }
   if (!silent && isDirty() && !confirm('A fájlban mentetlen módosítás van. Eldobod?')) return;
   if (!silent && state.activeRepo !== repoPath) setActiveRepo(repoPath);
   state.selected = { kind: 'work', repo: repoPath, path: change.path };
@@ -749,10 +791,40 @@ async function openFile(repoPath, change, { silent = false } = {}) {
   const baseRev = repo && repo.compare && repo.compare.merge_base ? repo.compare.merge_base : null;
   const data = await api.open_file(repoPath, change.path, change.orig_path, change.status, baseRev);
   const readOnly = change.status === 'deleted' || !data.exists;
-  const modified = showModels(data, change.path, readOnly, silent);
+  const single = change.status === 'unchanged';
+  const modified = showModels(data, change.path, readOnly, silent, { single, line, end });
   state.current = {
-    mode: 'work', repo: repoPath, change, bom: data.bom, baseRev,
+    mode: 'work', repo: repoPath, change, bom: data.bom, baseRev, single,
     savedVersion: modified ? modified.getAlternativeVersionId() : 0, readOnly: readOnly || !modified,
+  };
+  updateTitle();
+}
+
+// ---------- parancssorból megnyitott fájl (LiteDiff.exe "<fájl>" [--sor N], vagy egy újabb indítás átadja) ----------
+async function openPath(req) {
+  const res = await api.locate(req.file);
+  if (res.repo && !findRepo(res.repo.path)) { state.repos.push(res.repo); renderTree(); }
+  if (!res.ok) { alert(res.error); return; }
+  const opts = { line: req.line || null, end: req.end || null };
+  if (!res.repo) { await openExternal(res.file, opts); return; }
+  const repo = findRepo(res.repo.path);
+  // változott fájl (vagy bekapcsolt minden fájl nézet): a fában is megmutatjuk; különben csak megnyitjuk, egy oszlopban
+  if (res.change || state.allFiles.has(repo.path)) await revealFile(repo, res.path, res.change, opts);
+  else await openFile(repo.path, { path: res.path, status: 'unchanged', orig_path: null }, opts);
+}
+
+// repón kívüli fájl: egy oszlopban, a meglévő szerkesztési lehetőséggel
+async function openExternal(file, { line = null, end = null } = {}) {
+  const cur = state.current;
+  if (cur && cur.mode === 'file' && cur.file === file) { if (line) revealLine(line, end); return; }
+  if (isDirty() && !confirm('A fájlban mentetlen módosítás van. Eldobod?')) return;
+  state.selected = null;
+  markSelected();
+  const data = await api.open_path(file);
+  const modified = showModels(data, data.name, !data.exists, false, { single: true, line, end });
+  state.current = {
+    mode: 'file', file, repo: data.folder, change: { path: data.name, status: 'unchanged', orig_path: null },
+    bom: data.bom, single: true, savedVersion: modified ? modified.getAlternativeVersionId() : 0, readOnly: !data.exists || !modified,
   };
   updateTitle();
 }
@@ -779,9 +851,11 @@ function updateTitle() {
   if (dirty) title.append(el('span', 'dirty', '● '));
   title.append(document.createTextNode(parts.pop()));
   title.append(el('span', 'path', parts.join('/')));
-  if (cur.mode === 'commit') title.append(el('span', 'path', `(commit ${cur.short}, csak olvasható)`));
+  if (cur.mode === 'file') title.append(el('span', 'path', cur.repo), el('span', 'path', '(nincs git repóban)'));
+  else if (cur.mode === 'commit') title.append(el('span', 'path', `(commit ${cur.short}, csak olvasható)`));
   else if (cur.baseRev) title.append(el('span', 'path', `(pull request nézet${cur.readOnly ? ', csak olvasható' : ''})`));
   else if (cur.readOnly) title.append(el('span', 'path', '(csak olvasható)'));
+  else if (cur.single) title.append(el('span', 'path', '(nincs változás)'));
   $('btn-save').disabled = !dirty;
 }
 
@@ -827,7 +901,7 @@ function showBanner(text, buttons) {
 
 async function reloadModified() {
   const cur = state.current;
-  if (!cur || cur.mode !== 'work') return;
+  if (!cur || cur.mode === 'commit') return;
   const data = await api.reload_file(cur.repo, cur.change.path);
   const model = diffEditor.getModel();
   if (!model || data.binary) return;
@@ -1095,7 +1169,7 @@ function highlightName(name, positions) {
 }
 
 // a fájl megnyitása és megmutatása a fában: ha nem változott, bekapcsolja a minden fájl nézetet, és kinyitja a mappáit
-async function revealFile(repo, path, change) {
+async function revealFile(repo, path, change, { line = null, end = null } = {}) {
   if (!change && !state.allFiles.has(repo.path)) {
     state.allFiles.add(repo.path);
     localStorage.setItem('allFiles', JSON.stringify([...state.allFiles]));
@@ -1109,7 +1183,7 @@ async function revealFile(repo, path, change) {
     state.opened.add(key);
   }
   persistCollapsed();
-  await openFile(repo.path, change || { path, status: 'unchanged', orig_path: null });
+  await openFile(repo.path, change || { path, status: 'unchanged', orig_path: null }, { line, end });
   renderTree();
   markSelected();
   const key = 'work|' + repo.path + '|' + path;
@@ -1157,6 +1231,7 @@ async function repoMenu(e, repo) {
   const commitItem = { label: '✔️ Commit/push…', onClick: () => commitDialog(repo) };
   const views = viewItems(e, repo);
   const searchItem = { label: '🔍 Fájl keresés', hint: 'Ctrl+Shift+R', onClick: () => fileSearch(repo.path) };
+  if (repo.temp) views.unshift({ label: '📌 Megtartás a repólistában', onClick: () => keepRepo(repo) }, '-');
   const menu = showContextMenu(e.clientX, e.clientY,
     [...views, '-', { info: true, label: '+/− sor statisztika betöltése' }, commitItem, '-', searchItem]);
   const st = await api.repo_stats(repo.path);
@@ -1174,6 +1249,12 @@ async function repoMenu(e, repo) {
   }
   items.push('-', searchItem);
   fillContextMenu(menu, items);
+}
+
+async function keepRepo(repo) {
+  const info = await api.keep_repo(repo.path);
+  window.liteDiff.onReposChanged([info]);
+  flash(`A repólistába került: ${repo.name}`);
 }
 
 async function fetchRepo(repo) {
@@ -1405,7 +1486,7 @@ window.liteDiff = {
         const baseChanged = JSON.stringify(before.compare || null) !== JSON.stringify(info.compare || null);
         // ágváltásnál, commit után vagy a nézet váltásakor az eredeti oldal is változhatott
         if (before.branch !== info.branch || before.head !== info.head || statusChanged || baseChanged) {
-          reopen = now || { ...cur.change, status: 'modified', orig_path: null };
+          reopen = now || { ...cur.change, status: cur.change.status === 'unchanged' ? 'unchanged' : 'modified', orig_path: null };
         }
       }
     }
@@ -1414,9 +1495,10 @@ window.liteDiff = {
     if (historyChanged) loadHistory(false);
     if (reopen && !isDirty()) openFile(cur.repo, reopen, { silent: true });
   },
+  openPath(req) { openPath(req); },
   onFileChanged(repo, path) {
     const cur = state.current;
-    if (!cur || cur.mode !== 'work' || cur.repo !== repo || cur.change.path !== path) return;
+    if (!cur || cur.mode === 'commit' || cur.repo !== repo || cur.change.path !== path) return;
     if (!isDirty()) { reloadModified(); return; }
     showBanner('A fájl kívülről módosult.', [
       ['Újratöltés (a módosításaid elvesznek)', reloadModified],

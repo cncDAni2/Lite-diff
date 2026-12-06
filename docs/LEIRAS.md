@@ -8,6 +8,21 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 - Hibakereséshez (fejlesztői eszközökkel): `.venv\Scripts\python.exe LiteDiff.pyw --debug`
 - A `LiteDiff.pyw` az alap Python 3.12 `pythonw.exe`-jével fut, és a `.venv\Lib\site-packages` csomagjait tölti be, így nem indul külön venv-indító folyamat.
 
+### Megnyitás parancssorból (`fájl:sor` hivatkozások)
+
+- Szintaxis: `LiteDiff.exe "<fájl>" [--sor N]`, vagy egyetlen argumentumként `"<fájl>:<sor>"`; forrásból ugyanígy: `pythonw.exe LiteDiff.pyw "<fájl>:<sor>"`.
+- Elfogadott alakok: `<fájl>`, `<fájl>:<sor>`, `<fájl>:<sor>:<oszlop>` (az oszlop kimarad), `<fájl>:<sor>-<sor>` (a tartomány minden sora kiemelve), `--sor N`, `--sor=N`, `--line N`. A `--sor` felülírja a `fájl:sor` alakból vett sort. A Windows meghajtóbetűje nem számít sorszámnak (`C:\a\b.py:42` → `C:\a\b.py`, 42. sor); ha a teljes argumentum egy létező fájl neve, nem vágódik le belőle semmi. A relatív útvonal az indítás munkamappájához képest értendő. Az ismeretlen kapcsolók (pl. `--debug`) kimaradnak.
+- **Repó felderítése:** `git -C <a fájl mappája> rev-parse --show-toplevel --show-prefix` (`gitops.locate`). A repón belüli útvonalat a változáslistával kis- és nagybetűtől függetlenül veti össze.
+  - Ha a fájl változott: a szokásos diffnézet nyílik meg, mintha a fájlra kattintottál volna (a fában is kijelölve, a mappái kinyitva; pull request nézetben az alapághoz képest).
+  - Ha a repó nincs a listában, **ideiglenes repóként** kerül be: a neve mellett `ideiglenes` felirat, a figyelő ugyanúgy frissíti, de a beállításfájlba nem kerül, és a háttérbeli `fetch` sem nyúl hozzá. A repó jobbklikk-menüjében a „📌 Megtartás a repólistában” menti el; a ✕ megerősítés nélkül veszi le. A ＋ gombbal hozzáadva is mentett repó lesz belőle.
+  - Ha a fájlon nincs változás (és a minden fájl nézetben a nem módosított fájloknál is): **egy oszlopban** nyílik meg, a fejlécben „(nincs változás)”; a ⇆ gomb ilyenkor tiltott. Szerkeszthető és menthető (Ctrl+S); ha közben megváltozik, magától diffnézetre vált.
+  - Ha nincs git repóban: egy oszlopban, a fejlécben a mappa és „(nincs git repóban)”; szerkeszthető, menthető, a külső módosítást ugyanúgy figyeli.
+  - Nem létező fájlnál hibaüzenet.
+- **Sorra ugrás:** a megadott sor (tartomány) középre görgetve, a kurzor oda kerül, a sor sárgásan kiemelve (a görgetősávon is). A kiemelés a következő fájl megnyitásáig vagy a tartalom külső frissüléséig marad.
+- **Egy példány:** az első LiteDiff létrehozza a `\\.\pipe\LiteDiff-<felhasználó>-<session>` named pipe-ot (`FILE_FLAG_FIRST_PIPE_INSTANCE`, így két egyszerre induló folyamat közül pontosan egy lesz az elsődleges). Az újabb indítás JSON-üzenetben átadja neki a kérést (fájl nélkül is: ekkor csak az ablak jön előre), és kilép. A futó példány visszaállítja a lekicsinyített ablakot, előtérbe hozza (ha a Windows nem engedi, a tálcán villog), és megnyitja a fájlt. Ha a felület még töltődik, a kérés sorba áll, és a betöltés végén nyílik meg (több ilyen kérésből a legutolsó).
+- **Frissítéssel együtt:** a frissítés után induló új példány (`--wait-pid`) előbb megvárja a régi kilépését, és a régi példánynak semmit sem ad át; ha a pipe még foglalt, a háttérben 2 mp-enként újra megpróbálja átvenni.
+- Ha egy régebbi (0.5-ös vagy korábbi, az egy példányt még nem ismerő) LiteDiff fut, az új példány külön ablakot nyit, de a pywebview rögzített helyi portja (42001) miatt a régi felülete töltődik be benne; ilyenkor előbb a régit kell bezárni.
+
 ## Funkciók
 
 ### Változások (bal felső blokk)
@@ -44,8 +59,10 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 | Fájl | Szerep |
 |---|---|
 | `LiteDiff.pyw` | Indító |
-| `litediff/app.py` | pywebview-ablak, a JS felé nyitott `Api` osztály, háttérfigyelő, beállítások, ikon |
-| `litediff/gitops.py` | Állapot (`status_full`), fájltartalom revízióból/lemezről, mentés, ágak, ágváltás |
+| `litediff/app.py` | pywebview-ablak, a JS felé nyitott `Api` osztály, háttérfigyelő, beállítások, ikon, ideiglenes repók |
+| `litediff/cli.py` | Parancssor: fájl, `--sor`, `fájl:sor` |
+| `litediff/instance.py` | Egy példány: named pipe, a kérés átadása, az ablak előtérbe hozása |
+| `litediff/gitops.py` | Állapot (`status_full`), repó felderítése egy fájlhoz (`locate`), fájltartalom revízióból/lemezről, mentés, ágak, ágváltás |
 | `litediff/gitops_actions.py` | Visszaállítás, statisztika, commit, push, vágólap |
 | `litediff/history.py` | Alapág-felismerés, commitlista, commitfájlok, pull request lista |
 | `litediff/web/` | `index.html`, `app.js`, `style.css`, ikon, `vendor/vs` (Monaco 0.58, MIT licenc) |
@@ -58,7 +75,7 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 ## Fejlesztés
 
 - Függőségek telepítése: `py -3.12 -m venv .venv` → `.venv\Scripts\python.exe -m pip install -r requirements.txt`
-- Tesztek: `.venv\Scripts\python.exe -m pytest -q tests` (32 teszt, ~1,5 perc; a git hívások miatt lassú)
+- Tesztek: `.venv\Scripts\python.exe -m pytest -q tests` (71 teszt, ~25 mp; a git hívások miatt lassabb)
 - Ikon újrarajzolása: `.venv\Scripts\python.exe tools\make_icon.py`
 - JS szintaxis-ellenőrzés: `node --check litediff\web\app.js`
 - EXE készítése: `build.ps1` → `dist\LiteDiff.exe` (egyetlen fájl, ~15 MB; a WebView2 futtatókörnyezet a Windows 10/11 része)

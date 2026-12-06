@@ -48,6 +48,25 @@ def repo_root(path: str) -> str | None:
     return str(Path(out).resolve()) if out else None
 
 
+def locate(file: str) -> tuple[str, str] | None:
+    """A fájlt tartalmazó repó gyökere és a fájl repón belüli útvonala (/ elválasztóval); None, ha nincs repóban.
+
+    `git -C <a fájl mappája> rev-parse --show-toplevel --show-prefix`; a fájlnak nem kell léteznie (törölt fájl).
+    """
+    folder = os.path.dirname(os.path.abspath(file))
+    if not os.path.isdir(folder):
+        return None
+    try:
+        lines = run_git(folder, "rev-parse", "--show-toplevel", "--show-prefix").decode("utf-8", "replace").splitlines()
+    except (GitError, OSError):
+        return None
+    if not lines or not lines[0].strip():
+        return None
+    root = str(Path(lines[0].strip()).resolve())
+    prefix = lines[1] if len(lines) > 1 else ""
+    return root, prefix + os.path.basename(file)
+
+
 def find_repos(path: str) -> list[str]:
     """A mappa maga, ha repó; különben a közvetlen almappái közül a repók."""
     root = repo_root(path)
