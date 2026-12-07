@@ -50,4 +50,4 @@ Részletes leírás: [docs/LEIRAS.md](docs/LEIRAS.md)
 
 ## Licenc
 
-A Monaco Editor az MIT licenc alatt van mellékelve (`litediff/web/vendor/MONACO_LICENSE`).
+A LiteDiff MIT licencű (lásd [LICENSE](LICENSE)). A programmal együtt terjesztett külső könyvtárak (Monaco Editor, marked, DOMPurify, fzf-for-js, valamint az EXE-be csomagolt Python és Python-csomagok) a saját licencük alatt állnak, a listájuk és a licencszövegük: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A lista frissítése: `.venv\Scripts\python.exe tools\third_party_notices.py`.
