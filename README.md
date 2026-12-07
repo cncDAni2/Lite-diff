@@ -20,6 +20,8 @@ Python, [pywebview](https://pywebview.flowrl.com/) (WebView2) és a [Monaco Edit
 - **Minden fájl nézet**: a nem módosított fájlok is látszanak, halványabban
 - **Többes kijelölés**: Shift+ és Ctrl+kattintás, a jobbklikk-műveletek az összes kijelölt fájlra vonatkoznak
 - **Jobbklikk-műveletek**: fájl visszaállítása, teljes útvonal másolása, commit, commit és push, push, a pull request és a minden fájl nézet kapcsolása
+- **Markdown-előnézet**: `.md` fájloknál az "Előnézeti mód" gombbal formázott nézet (képekkel, linkekkel), a két oldal és a kód görgetése soronként együtt mozog
+- **Képnézet**: változott képeknél az előző és a jelenlegi kép egymás mellett; kattintásra eredeti méret a kattintott pont körül, húzással görgethető, egy gombbal megnyitható a Windows képnézegetőjében
 - **Megnyitás parancssorból**: `LiteDiff.exe "<fájl>:<sor>"` – így egy MI-asszisztens (pl. Laura) `fájl:sor` hivatkozásai közvetlenül a LiteDiffben nyílnak meg, a sor kiemelésével. Ha a LiteDiff már fut, a meglévő ablak nyitja meg a fájlt
 
 ## Indítás

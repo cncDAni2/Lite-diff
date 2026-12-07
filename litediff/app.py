@@ -17,7 +17,9 @@ from litediff import cli
 from litediff import gitops
 from litediff import gitops_actions as actions
 from litediff import history
+from litediff import images
 from litediff import instance
+from litediff import markdown
 from litediff import updater
 
 APP_NAME = "LiteDiff"
@@ -386,6 +388,23 @@ class Api:
     def close_file(self) -> None:
         with self._lock:
             self._watched = None
+
+    # --- Markdown-előnézet ---
+    def read_image(self, root: str, path: str) -> dict:
+        """Kép a Markdown-előnézethez (data URL); csak a repó (mappa) alatti képfájl, legfeljebb 10 MB."""
+        return markdown.read_image(root, path)
+
+    def open_url(self, url: str) -> dict:
+        """Külső (http/https) hivatkozás megnyitása az alapértelmezett böngészőben."""
+        return markdown.open_url(url)
+
+    # --- képnézet ---
+    def image_view(self, repo: str, path: str, orig_path: str | None, status: str,
+                   old_rev: str | None = None, new_rev: str | None = None) -> dict:
+        return images.image_view(repo, path, orig_path, status, old_rev, new_rev)
+
+    def open_external(self, root: str, path: str) -> dict:
+        return images.open_external(root, path)
 
     def save_file(self, repo: str, path: str, text: str, bom: bool) -> dict:
         try:

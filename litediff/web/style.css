@@ -52,6 +52,55 @@ button:disabled { opacity: .35; cursor: default; }
 #banner { padding: 6px 12px; background: #5a4a14; color: #fff; display: flex; gap: 10px; align-items: center; }
 #banner button { background: #6b5a1e; font-size: 12px; }
 #editor { flex: 1; min-height: 0; }
+
+/* képnézet */
+#image-view { flex: 1; min-height: 0; display: flex; position: relative; }
+#image-view.two .img-pane + .img-pane { border-left: 6px solid var(--side); }
+#image-view .img-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#image-view .img-bar { display: flex; gap: 12px; align-items: center; padding: 4px 12px; background: var(--side); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
+#image-view .img-label { font-weight: 600; letter-spacing: .5px; text-transform: uppercase; }
+#image-view .img-stage { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 16px; background-color: #2a2a2a; background-image: linear-gradient(45deg, #333 25%, transparent 25%, transparent 75%, #333 75%), linear-gradient(45deg, #333 25%, transparent 25%, transparent 75%, #333 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+#image-view .img-stage img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08); }
+#image-view .img-stage.actual { justify-content: safe center; align-items: safe center; }
+#image-view .img-stage.actual img { max-width: none; max-height: none; cursor: grab; }
+#image-view .img-stage.panning, #image-view .img-stage.panning img { cursor: grabbing; user-select: none; }
+#image-view .img-loading { margin: auto; color: var(--muted); }
+#image-view .img-open { position: absolute; top: 2px; right: 10px; padding: 1px 10px; font-size: 11px; background: #3c3c3c; border: 1px solid #555; border-radius: 3px; }
+#image-view .img-open:hover { background: #4a4a4a; }
+
+/* Markdown-előnézet */
+/* a fejléc alsó vonalán ül, vízszintesen a két oszlop határán (a left-et a JS állítja) */
+#btn-preview { position: absolute; top: 35px; left: 50%; transform: translate(-50%, -50%); z-index: 20; padding: 3px 14px; font-size: 12px; color: #e0e0e0; background: #3c3c3c; border: 1px solid #555; border-radius: 3px; box-shadow: 0 1px 4px rgba(0, 0, 0, .4); white-space: nowrap; }
+#btn-preview:hover:not(:disabled) { background: #4a4a4a; }
+#preview { flex: 1; min-height: 0; display: flex; }
+#preview .md-pane { flex: 1; min-width: 0; overflow: auto; padding: 0 28px 40px; }
+#preview.two .md-pane + .md-pane { border-left: 6px solid #2b2b2b; }
+/* a visszaállító nyíl mögötti függőleges vonal nem kell */
+.monaco-diff-editor .gutter .gutterItem .background { display: none; }
+/* a két kódoszlop közötti sáv (a Monaco visszaállító nyilainak helye) az oldalsáv színével, két vékony szegéllyel */
+.monaco-diff-editor .gutter { background: var(--side); box-shadow: inset 1px 0 var(--border), inset -1px 0 var(--border); }
+/* a visszaállító nyíl a sáv közepén, kicsit nagyobb kattintási felülettel */
+.monaco-diff-editor .gutter .gutterItem .buttons { margin-left: -2px; }
+.monaco-diff-editor .gutter .gutterItem .buttons .monaco-toolbar .monaco-action-bar .actions-container .action-item .action-label { padding: 4px 3px; }
+#preview .md-label { position: sticky; top: 0; margin: 0 -28px 8px; padding: 4px 28px; background: var(--side); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; z-index: 1; }
+#preview .md-body { max-width: 980px; font-size: 14px; line-height: 1.6; color: #d4d4d4; padding-top: 12px; }
+.md-body h1, .md-body h2 { border-bottom: 1px solid var(--border); padding-bottom: .3em; }
+.md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 1.2em 0 .6em; font-weight: 600; color: #e8e8e8; }
+.md-body h1 { font-size: 1.9em; } .md-body h2 { font-size: 1.5em; } .md-body h3 { font-size: 1.25em; }
+.md-body a { color: #4daafc; text-decoration: none; cursor: pointer; } .md-body a:hover { text-decoration: underline; }
+.md-body code { font-family: Consolas, "Courier New", monospace; font-size: 90%; background: #2d2d2d; padding: .15em .4em; border-radius: 4px; }
+.md-body pre { background: #252526; border: 1px solid var(--border); border-radius: 6px; padding: 12px 14px; overflow: auto; }
+.md-body pre code { background: none; padding: 0; font-size: 13px; }
+.md-body blockquote { margin: 0; padding: 0 1em; color: var(--muted); border-left: 4px solid #4a4a4a; }
+.md-body table { border-collapse: collapse; margin: 1em 0; display: block; overflow: auto; }
+.md-body th, .md-body td { border: 1px solid var(--border); padding: 5px 12px; }
+.md-body th { background: #2a2a2a; font-weight: 600; }
+.md-body tr:nth-child(2n) td { background: #232323; }
+.md-body img { max-width: 100%; }
+.md-body hr { border: 0; border-top: 1px solid var(--border); margin: 1.5em 0; }
+.md-body ul, .md-body ol { padding-left: 2em; }
+.md-body input[type=checkbox] { margin-right: .4em; }
+.md-body .md-empty { color: var(--muted); font-style: italic; }
 .row.repo .branch { cursor: pointer; border-radius: 4px; padding: 0 4px; }
 .row.repo .branch:hover { background: #3a3d41; color: var(--text); }
 .branch-menu { position: fixed; z-index: 100; width: 350px; max-height: 60vh; display: flex; flex-direction: column; background: #252526; border: 1px solid #454545; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }

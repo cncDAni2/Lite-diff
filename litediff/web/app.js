@@ -20,6 +20,7 @@ const state = {
   current: null,             // {mode: 'work'|'commit'|'file', repo, change, bom, savedVersion, readOnly, baseRev, sha, single}
   sideBySide: localStorage.getItem('sideBySide') !== '0',
   wordWrap: localStorage.getItem('wordWrap') === '1',
+  mdPreview: localStorage.getItem('mdPreview') === '1',   // Markdown-fájl megjelenítve (nem forrásként)
   revealPending: false,      // true: az első változásra ugrik; {line, end}: a megadott sorra (parancssorból)
   activeRepo: localStorage.getItem('activeRepo') || null,
   history: null,             // {repo, branch, base, base_source, commits, more}
@@ -126,6 +127,7 @@ function loadMonaco() {
         hideUnchangedRegions: { enabled: false },
       });
       diffEditor.onDidUpdateDiff(() => {
+        requestAnimationFrame(positionPreviewButton);
         const pending = state.revealPending;
         if (!pending) return;
         state.revealPending = false;
@@ -175,6 +177,8 @@ function setupButtons() {
     $('btn-wrap').classList.toggle('on', state.wordWrap);
     diffEditor && diffEditor.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' });
   };
+  $('btn-preview').onclick = toggleMarkdownPreview;
+  setupPreviewLinks();
   $('commits-base').onclick = e => { e.stopPropagation(); pickBase(state.activeRepo, $('commits-base')); };
   $('btn-refresh-commits').onclick = e => { e.stopPropagation(); loadHistory(false); };
   window.addEventListener('keydown', e => {
@@ -716,20 +720,23 @@ function closeFile() {
   $('placeholder').classList.remove('hidden');
   $('placeholder').textContent = 'Válassz egy fájlt a bal oldali listából.';
   $('banner').classList.add('hidden');
+  hideImageView();
   updateTitle();
   return true;
 }
 
 // single: változás nélküli fájl egy oszlopban (a két oldal azonos); line: erre a sorra ugrik és kiemeli
-function showModels(data, path, readOnly, silent, { single = false, line = null, end = null } = {}) {
+function showModels(data, path, readOnly, silent, { single = false, line = null, end = null, image = null } = {}) {
   const viewState = silent ? diffEditor.saveViewState() : null;
   const old = diffEditor.getModel();
   $('banner').classList.add('hidden');
+  hideImageView();
   applySideBySide(single);
   if (data.binary) {
     diffEditor.setModel(null);
     if (old) { old.original.dispose(); old.modified.dispose(); }
     $('editor').classList.add('hidden');
+    if (image && isImagePath(path)) { $('placeholder').classList.add('hidden'); showImageView(image); return null; }
     $('placeholder').classList.remove('hidden');
     $('placeholder').textContent = 'Bináris fájl, nem jeleníthető meg.';
     return null;
@@ -756,6 +763,7 @@ function showModels(data, path, readOnly, silent, { single = false, line = null,
 function applySideBySide(single = !!(state.current && state.current.single)) {
   if (diffEditor) diffEditor.updateOptions({ renderSideBySide: state.sideBySide && !single });
   $('btn-inline').disabled = single;
+  setTimeout(positionPreviewButton, 50);
   $('btn-inline').title = single ? 'Változás nélküli fájl: egy oszlopban látszik' : 'Egymás mellett / egy oszlopban';
 }
 
@@ -792,7 +800,8 @@ async function openFile(repoPath, change, { silent = false, line = null, end = n
   const data = await api.open_file(repoPath, change.path, change.orig_path, change.status, baseRev);
   const readOnly = change.status === 'deleted' || !data.exists;
   const single = change.status === 'unchanged';
-  const modified = showModels(data, change.path, readOnly, silent, { single, line, end });
+  const image = { repo: repoPath, path: change.path, orig_path: change.orig_path, status: change.status, old_rev: baseRev || 'HEAD', new_rev: null };
+  const modified = showModels(data, change.path, readOnly, silent, { single, line, end, image });
   state.current = {
     mode: 'work', repo: repoPath, change, bom: data.bom, baseRev, single,
     savedVersion: modified ? modified.getAlternativeVersionId() : 0, readOnly: readOnly || !modified,
@@ -821,7 +830,8 @@ async function openExternal(file, { line = null, end = null } = {}) {
   state.selected = null;
   markSelected();
   const data = await api.open_path(file);
-  const modified = showModels(data, data.name, !data.exists, false, { single: true, line, end });
+  const image = { repo: data.folder, path: data.name, orig_path: null, status: 'unchanged', old_rev: null, new_rev: null };
+  const modified = showModels(data, data.name, !data.exists, false, { single: true, line, end, image });
   state.current = {
     mode: 'file', file, repo: data.folder, change: { path: data.name, status: 'unchanged', orig_path: null },
     bom: data.bom, single: true, savedVersion: modified ? modified.getAlternativeVersionId() : 0, readOnly: !data.exists || !modified,
@@ -836,7 +846,7 @@ async function openCommitFile(repoPath, commit, file) {
   state.selected = { kind: 'commit', repo: repoPath, path: file.path, sha: commit.sha };
   markSelected();
   const data = await api.open_commit_file(repoPath, commit.sha, commit.parents[0] || null, file.path, file.orig_path, file.status);
-  showModels(data, file.path, true, false);
+  showModels(data, file.path, true, false, { image: { repo: repoPath, path: file.path, orig_path: file.orig_path, status: file.status, old_rev: commit.parents[0] || null, new_rev: commit.sha } });
   state.current = { mode: 'commit', repo: repoPath, change: file, sha: commit.sha, short: commit.short, bom: false, savedVersion: 0, readOnly: true };
   updateTitle();
 }
@@ -857,6 +867,391 @@ function updateTitle() {
   else if (cur.readOnly) title.append(el('span', 'path', '(csak olvasható)'));
   else if (cur.single) title.append(el('span', 'path', '(nincs változás)'));
   $('btn-save').disabled = !dirty;
+  applyPreview();
+}
+
+// ---------- Markdown-előnézet ----------
+// A megnyitott .md fájl megjelenítve: változásnál egymás mellett az előző és a jelenlegi változat
+// (sorszintű kiemelés nélkül), különben egyetlen oszlopban. A HTML-t a DOMPurify tisztítja,
+// a relatív képeket a Python olvassa be a repóból, a külső hivatkozások a böngészőben nyílnak meg.
+function isMarkdown(path) { return /\.(md|markdown|mdown|mkd)$/i.test(path || ''); }
+
+function toggleMarkdownPreview() {
+  const turningOn = !state.mdPreview;
+  // a nézetváltás előtti hely: kódnézetből a szerkesztők felső sora, előnézetből a panelek felső forrássora
+  const from = turningOn ? editorTopLines() : previewTopLines();
+  state.mdPreview = turningOn;
+  localStorage.setItem('mdPreview', state.mdPreview ? '1' : '0');
+  if (turningOn) pendingPreviewLines = from;
+  applyPreview();
+  if (!turningOn && from) setTimeout(() => scrollEditorsToLines(from), 50);
+}
+
+let pendingPreviewLines = null;   // a következő rajzolás után ide görgetünk ({original, modified} forrássor)
+
+function editorTopLines() {
+  const model = diffEditor && diffEditor.getModel();
+  if (!model || $('editor').classList.contains('hidden')) return null;
+  const top = ed => {
+    const ranges = ed.getVisibleRanges();
+    return ranges.length ? ranges[0].startLineNumber : 1;
+  };
+  return { original: top(diffEditor.getOriginalEditor()), modified: top(diffEditor.getModifiedEditor()) };
+}
+
+function scrollEditorsToLines(lines) {
+  if (!diffEditor || !diffEditor.getModel()) return;
+  const ed = diffEditor.getModifiedEditor();
+  const line = lines.modified != null ? lines.modified : mapLine(lines.original, 'original');
+  ed.setScrollTop(ed.getTopForLineNumber(Math.max(1, Math.floor(line))));
+}
+
+// ---------- forrássor ↔ előnézet ----------
+// minden legfelső szintű Markdown-blokk egy data-line (1-től számolt kezdősor) attribútumú divbe kerül
+function renderMarkdown(text) {
+  const tokens = window.marked.lexer(text, { gfm: true });
+  let line = 1;
+  let html = '';
+  for (const token of tokens) {
+    const lines = (token.raw.match(/\n/g) || []).length;
+    if (token.type !== 'space') {
+      const one = Object.assign([token], { links: tokens.links });
+      html += `<div class="md-block" data-line="${line}" data-lines="${Math.max(1, lines)}">${window.marked.parser(one, { gfm: true })}</div>`;
+    }
+    line += lines;
+  }
+  return window.DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'iframe'], FORBID_ATTR: ['style'] });
+}
+
+// a panel blokkjai a panel tartalmához mért függőleges helyükkel
+function paneBlocks(pane) {
+  const base = pane.getBoundingClientRect().top - pane.scrollTop;
+  return [...pane.querySelectorAll('.md-block')].map(b => {
+    const r = b.getBoundingClientRect();
+    return { line: +b.dataset.line, lines: +b.dataset.lines, top: r.top - base, height: r.height };
+  });
+}
+
+// a panel tetején látható forrássor (törtszám: a blokkon belül arányosan)
+function paneTopLine(pane) {
+  const blocks = paneBlocks(pane);
+  if (!blocks.length) return 1;
+  const y = pane.scrollTop + 24;   // a ragadós címke alatt
+  let i = blocks.findIndex(b => b.top + b.height > y);
+  if (i < 0) i = blocks.length - 1;
+  const b = blocks[i];
+  if (y < b.top) {   // két blokk közötti hézagban
+    const prev = blocks[i - 1];
+    if (!prev) return b.line;
+    const gapTop = prev.top + prev.height;
+    return prev.line + prev.lines + (b.line - prev.line - prev.lines) * Math.max(0, (y - gapTop) / Math.max(1, b.top - gapTop));
+  }
+  return b.line + b.lines * Math.min(1, (y - b.top) / Math.max(1, b.height));
+}
+
+// a megadott forrássor a panel tetejére
+function scrollPaneToLine(pane, line) {
+  const blocks = paneBlocks(pane);
+  if (!blocks.length) return;
+  let i = blocks.length - 1;
+  while (i > 0 && blocks[i].line > line) i--;
+  const b = blocks[i];
+  const frac = Math.max(0, Math.min(1, (line - b.line) / b.lines));
+  pane.scrollTop = Math.max(0, b.top + frac * b.height - 24);
+}
+
+function previewTopLines() {
+  const panes = [...$('preview').querySelectorAll('.md-pane')];
+  if (!panes.length) return null;
+  const out = {};
+  for (const p of panes) out[p.dataset.side] = paneTopLine(p);
+  return out;
+}
+
+// sorszám átszámítása a másik oldalra a diff változásai alapján (a változatlan szakaszok egy az egyben,
+// a változások között arányosan)
+function mapLine(line, fromSide) {
+  const model = diffEditor && diffEditor.getModel();
+  if (!model || line == null) return line;
+  const anchors = [[1, 1]];
+  for (const c of diffEditor.getLineChanges() || []) {
+    const oS = c.originalEndLineNumber === 0 ? c.originalStartLineNumber + 1 : c.originalStartLineNumber;
+    const oE = c.originalEndLineNumber === 0 ? oS : c.originalEndLineNumber + 1;
+    const mS = c.modifiedEndLineNumber === 0 ? c.modifiedStartLineNumber + 1 : c.modifiedStartLineNumber;
+    const mE = c.modifiedEndLineNumber === 0 ? mS : c.modifiedEndLineNumber + 1;
+    anchors.push([oS, mS], [oE, mE]);
+  }
+  anchors.push([model.original.getLineCount() + 1, model.modified.getLineCount() + 1]);
+  const [from, to] = fromSide === 'original' ? [0, 1] : [1, 0];
+  for (let i = 1; i < anchors.length; i++) {
+    const a = anchors[i - 1], b = anchors[i];
+    if (line <= b[from]) {
+      const span = b[from] - a[from];
+      return span > 0 ? a[to] + (line - a[from]) * (b[to] - a[to]) / span : a[to];
+    }
+  }
+  return line;
+}
+
+// a két előnézeti panel együtt görög (a másik oldal a megfelelő forrássorra áll)
+let previewScrollLock = null;
+function setupPaneSync(panes) {
+  if (panes.length !== 2) return;
+  for (const pane of panes) {
+    pane.addEventListener('scroll', () => {
+      if (previewScrollLock && previewScrollLock !== pane) return;
+      previewScrollLock = pane;
+      const other = panes.find(p => p !== pane);
+      scrollPaneToLine(other, mapLine(paneTopLine(pane), pane.dataset.side));
+      clearTimeout(setupPaneSync.timer);
+      setupPaneSync.timer = setTimeout(() => { previewScrollLock = null; }, 80);
+    });
+  }
+}
+
+let previewTimer = null;
+let previewKey = null;
+const previewImages = new Map();   // repó|útvonal -> Promise<{ok, url}>
+
+function applyPreview() {
+  const cur = state.current;
+  const model = diffEditor && diffEditor.getModel();
+  const md = !!(cur && model && isMarkdown(cur.change.path));
+  const show = md && state.mdPreview;
+  $('btn-preview').classList.toggle('hidden', !md);
+  $('btn-preview').classList.toggle('on', show);
+  $('btn-preview').textContent = show ? 'Kódnézet' : 'Előnézeti mód';
+  $('btn-preview').title = show ? 'Vissza a forráskódhoz' : 'A Markdown-fájl megjelenítve';
+  for (const id of ['btn-prev', 'btn-next', 'btn-wrap']) $(id).classList.toggle('hidden', show);
+  $('preview').classList.toggle('hidden', !show);
+  if (model) $('editor').classList.toggle('hidden', show);
+  requestAnimationFrame(positionPreviewButton);
+  if (!show) {
+    clearTimeout(previewTimer);
+    if (previewKey !== null) { $('preview').innerHTML = ''; previewKey = null; previewImages.clear(); }
+    return;
+  }
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(renderPreview, previewKey === null ? 0 : 150);
+}
+
+// a gomb közepe a két oszlop határára kerül: kódnézetben az eredeti oldal jobb szélére, előnézetben a két panel közé
+function positionPreviewButton() {
+  const btn = $('btn-preview');
+  if (btn.classList.contains('hidden')) return;
+  const main = $('main').getBoundingClientRect();
+  let x = main.left + main.width / 2;
+  if (!$('preview').classList.contains('hidden')) {
+    const second = $('preview').querySelector('.md-pane + .md-pane');
+    if (second) x = second.getBoundingClientRect().left;
+    else { const p = $('preview').getBoundingClientRect(); x = p.left + p.width / 2; }
+  } else if (diffEditor && !$('editor').classList.contains('hidden')) {
+    const orig = diffEditor.getOriginalEditor().getContainerDomNode().getBoundingClientRect();
+    const mod = diffEditor.getModifiedEditor().getContainerDomNode().getBoundingClientRect();
+    if (orig.width > 0 && mod.left > orig.left) x = (orig.right + mod.left) / 2;
+    else { const ed = $('editor').getBoundingClientRect(); x = ed.left + ed.width / 2; }
+  }
+  btn.style.left = Math.round(x - main.left) + 'px';
+}
+new ResizeObserver(() => positionPreviewButton()).observe($('main'));
+
+function renderPreview() {
+  const cur = state.current;
+  const model = diffEditor && diffEditor.getModel();
+  if (!cur || !model || !state.mdPreview) return;
+  const original = model.original.getValue();
+  const modified = model.modified.getValue();
+  const status = cur.change.status;
+  const key = [cur.repo, cur.change.path, status, original, modified].join('\u0000');
+  if (key === previewKey) return;
+  const samePath = previewKey !== null && previewKey.startsWith(cur.repo + '\u0000' + cur.change.path + '\u0000');
+  const scroll = samePath ? [...$('preview').querySelectorAll('.md-pane')].map(p => p.scrollTop) : [];
+  if (!samePath) previewImages.clear();
+  previewKey = key;
+  let sides;
+  if (status === 'deleted') sides = [['Törölt változat', original, 'original']];
+  else if (cur.single || original === modified) sides = [[null, modified, 'modified']];
+  else if (status === 'new' || !original) sides = [['Új fájl', modified, 'modified']];
+  else sides = [['Előző', original, 'original'], ['Jelenlegi', modified, 'modified']];
+  const root = $('preview');
+  root.innerHTML = '';
+  root.classList.toggle('two', sides.length === 2);
+  sides.forEach(([label, text, side], i) => {
+    const pane = el('div', 'md-pane');
+    pane.dataset.side = side;
+    if (label) pane.append(el('div', 'md-label', label));
+    const body = el('div', 'md-body');
+    if (text.trim()) body.innerHTML = renderMarkdown(text);
+    else body.append(el('p', 'md-empty', '(üres)'));
+    pane.append(body);
+    root.append(pane);
+    loadPreviewImages(body, cur);
+    if (scroll[i]) pane.scrollTop = scroll[i];
+  });
+  const panes = [...root.querySelectorAll('.md-pane')];
+  const lines = pendingPreviewLines;
+  pendingPreviewLines = null;
+  if (lines) {
+    for (const pane of panes) {
+      const side = pane.dataset.side;
+      const other = side === 'original' ? 'modified' : 'original';
+      const line = lines[side] != null ? lines[side] : mapLine(lines[other], other);
+      if (line > 1) scrollPaneToLine(pane, line);
+    }
+  }
+  setupPaneSync(panes);
+  positionPreviewButton();
+}
+
+// a/b/../c -> a/c
+function joinPath(dir, rel) {
+  const out = [];
+  for (const part of (dir ? dir + '/' + rel : rel).split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') out.pop(); else out.push(part);
+  }
+  return out.join('/');
+}
+
+function loadPreviewImages(body, cur) {
+  const path = cur.change.path;
+  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  for (const img of body.querySelectorAll('img')) {
+    const src = (img.getAttribute('src') || '').trim();
+    if (/^data:image\//i.test(src)) continue;
+    img.removeAttribute('src');   // a webes és a relatív címet a felület nem tölti be magától
+    if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('//')) {
+      img.alt = (img.alt || src) + ' (külső kép, nem töltöm be)';
+      continue;
+    }
+    let clean = src.split(/[?#]/)[0];
+    try { clean = decodeURIComponent(clean); } catch (e) {}
+    const rel = clean.startsWith('/') ? joinPath('', clean) : joinPath(dir, clean);
+    const cacheKey = cur.repo + '|' + rel;
+    if (!previewImages.has(cacheKey)) previewImages.set(cacheKey, api.read_image(cur.repo, rel).catch(() => ({ ok: false })));
+    previewImages.get(cacheKey).then(res => {
+      if (res && res.ok) img.src = res.url;
+      else img.alt = (img.alt || rel) + ' (a kép nem található)';
+    });
+  }
+}
+
+// ---------- képnézet ----------
+// Bináris képfájl: változásnál egymás mellett az előző és a jelenlegi kép, különben csak a kép;
+// kattintásra eredeti méret / ablakhoz igazítva, a gombbal a Windows képnézegetőjében nyílik meg.
+function isImagePath(path) { return /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(path || ''); }
+
+let imageViewSeq = 0;
+function hideImageView() {
+  imageViewSeq++;
+  $('image-view').classList.add('hidden');
+  $('image-view').innerHTML = '';
+}
+
+// kattintásra eredeti méret: a kattintott képpont a kurzor alatt marad; vissza: ablakhoz igazítva, középen
+function zoomImage(stage, img, e) {
+  const rect = img.getBoundingClientRect();
+  const fx = (e.clientX - rect.left) / rect.width;
+  const fy = (e.clientY - rect.top) / rect.height;
+  const zoomIn = !stage.classList.contains('actual');
+  stage.classList.toggle('actual', zoomIn);
+  if (!zoomIn) return;
+  const after = img.getBoundingClientRect();
+  stage.scrollLeft += after.left + fx * after.width - e.clientX;
+  stage.scrollTop += after.top + fy * after.height - e.clientY;
+}
+
+// eredeti méretben egérrel húzva görgethető; ha húzás volt, az elengedés nem számít kattintásnak
+function setupImagePan(stage) {
+  stage.addEventListener('mousedown', e => {
+    if (e.button !== 0 || !stage.classList.contains('actual')) return;
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, left: stage.scrollLeft, top: stage.scrollTop };
+    let moved = false;
+    const move = ev => {
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      moved = true;
+      stage.classList.add('panning');
+      stage.scrollLeft = start.left - dx;
+      stage.scrollTop = start.top - dy;
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      stage.classList.remove('panning');
+      if (moved) { stage.dataset.dragged = '1'; setTimeout(() => delete stage.dataset.dragged, 0); }
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+}
+
+function formatBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+async function showImageView(req) {
+  const seq = ++imageViewSeq;
+  const root = $('image-view');
+  root.innerHTML = '';
+  root.classList.remove('hidden');
+  root.append(el('div', 'img-loading', 'Kép betöltése…'));
+  let res;
+  try { res = await api.image_view(req.repo, req.path, req.orig_path, req.status, req.old_rev, req.new_rev); }
+  catch (e) { res = { ok: false, error: String(e) }; }
+  if (seq !== imageViewSeq) return;   // közben másik fájl nyílt meg
+  root.innerHTML = '';
+  if (!res.ok) { root.append(el('div', 'img-loading', res.error || 'A kép nem jeleníthető meg.')); return; }
+  const sides = [];
+  const same = res.original && res.modified && res.original.url === res.modified.url;
+  if (res.original && res.modified && !same) sides.push(['Előző', res.original], ['Jelenlegi', res.modified]);
+  else if (res.modified) sides.push([req.status === 'new' ? 'Új kép' : null, res.modified]);
+  else if (res.original) sides.push(['Törölt kép', res.original]);
+  if (!sides.length) { root.append(el('div', 'img-loading', 'A kép üres vagy nem található.')); return; }
+  root.classList.toggle('two', sides.length === 2);
+  for (const [label, image] of sides) {
+    const pane = el('div', 'img-pane');
+    const bar = el('div', 'img-bar');
+    if (label) bar.append(el('span', 'img-label', label));
+    const info = el('span', 'img-info', formatBytes(image.size));
+    bar.append(info);
+    pane.append(bar);
+    const stage = el('div', 'img-stage');
+    if (image.error) stage.append(el('div', 'img-loading', image.error));
+    else {
+      const img = document.createElement('img');
+      img.src = image.url;
+      img.title = 'Kattints: eredeti méret / ablakhoz igazítva';
+      img.onload = () => { info.textContent = `${img.naturalWidth} × ${img.naturalHeight} px · ${formatBytes(image.size)}`; };
+      img.draggable = false;
+      img.onclick = e => { if (stage.dataset.dragged) { delete stage.dataset.dragged; return; } zoomImage(stage, img, e); };
+      setupImagePan(stage);
+      stage.append(img);
+    }
+    pane.append(stage);
+    root.append(pane);
+  }
+  if (req.status !== 'deleted') {
+    const open = el('button', 'img-open', 'Megnyitás a Windows képnézegetőjében');
+    open.onclick = async () => {
+      const r = await api.open_external(req.repo, req.path);
+      if (!r.ok) alert(r.error);
+    };
+    root.append(open);
+  }
+}
+
+function setupPreviewLinks() {
+  $('preview').addEventListener('click', e => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    e.preventDefault();
+    const href = (a.getAttribute('href') || '').trim();
+    if (/^(https?|mailto):/i.test(href)) api.open_url(href);
+  });
 }
 
 function goToChange(delta, first = false) {
