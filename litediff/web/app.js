@@ -185,12 +185,13 @@ function setupButtons() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveCurrent(); }
     else if (e.key === 'F7') { e.preventDefault(); goToChange(e.shiftKey ? -1 : 1); }
   });
-  // fájlkereső; a rögzítési fázisban, hogy a Monaco és a böngésző (újratöltés) ne kapja meg
+  // fájlkereső és szövegkereső; a rögzítési fázisban, hogy a Monaco és a böngésző (újratöltés) ne kapja meg
   window.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
+    const key = (e.ctrlKey || e.metaKey) && e.shiftKey ? e.key.toLowerCase() : '';
+    if (key === 'r' || key === 'f') {
       e.preventDefault();
       e.stopPropagation();
-      fileSearch();
+      if (key === 'r') fileSearch(); else textSearch();
     }
   }, true);
   $('tree').addEventListener('keydown', e => {
@@ -1533,20 +1534,132 @@ async function fileSearch(onlyRepo = null) {
     if (first) first.classList.add('active');
   };
   filter.addEventListener('input', render);
-  filter.addEventListener('keydown', e => {
-    const items = [...list.querySelectorAll('.branch-item')];
-    let i = items.findIndex(x => x.classList.contains('active'));
-    if (e.key === 'Escape') closeBranchMenu();
-    else if (e.key === 'Enter' && items[i]) items[i].click();
-    else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
-      e.preventDefault();
-      if (items[i]) items[i].classList.remove('active');
-      i = Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
-      items[i].classList.add('active');
-      items[i].scrollIntoView({ block: 'nearest' });
-    }
-  });
+  filter.addEventListener('keydown', e => searchListKeys(e, list));
   render();
+}
+
+// a keresőablakok billentyűi: Esc bezár, a nyilak a találatok között lépnek, az Enter megnyitja a kijelöltet
+function searchListKeys(e, list) {
+  const items = [...list.querySelectorAll('.branch-item')];
+  let i = items.findIndex(x => x.classList.contains('active'));
+  if (e.key === 'Escape') closeBranchMenu();
+  else if (e.key === 'Enter' && items[i]) items[i].click();
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
+    e.preventDefault();
+    if (items[i]) items[i].classList.remove('active');
+    i = Math.max(0, Math.min(items.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    items[i].classList.add('active');
+    items[i].scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// ---------- szövegkereső (Ctrl+Shift+F: minden repó; a repó jobbklikk-menüje: csak az a repó) ----------
+// A legutóbbi keresőszó megmarad, hogy egy találat megnyitása után a keresés újra elővehető legyen.
+const textSearchState = { query: '', matchCase: false, seq: 0 };
+
+function textSearch(onlyRepo = null) {
+  closeContextMenu();
+  closeBranchMenu();
+  const repos = state.repos.filter(r => !r.error && (!onlyRepo || r.path === onlyRepo));
+  if (!repos.length) return;
+  const menu = el('div', 'branch-menu file-search text-search');
+  branchMenu = menu;
+  const bar = el('div', 'ts-bar');
+  const filter = el('input', 'branch-filter');
+  filter.placeholder = onlyRepo ? `Szöveg keresése: ${repos[0].name}` : 'Szöveg keresése minden repóban';
+  filter.value = textSearchState.query;
+  const caseBtn = el('button', 'ts-case' + (textSearchState.matchCase ? ' on' : ''), 'Aa');
+  caseBtn.title = 'Kis- és nagybetű megkülönböztetése';
+  bar.append(filter, caseBtn);
+  const list = el('div', 'branch-list');
+  menu.append(bar, list);
+  document.body.append(menu);
+  menu.addEventListener('mousedown', e => e.stopPropagation());
+  filter.focus();
+  filter.select();
+
+  const multiRepo = repos.length > 1;
+  const LIMIT = 1000;
+  const info = (text, cls = '') => el('div', 'branch-info' + cls, text);
+
+  const render = (results, query) => {
+    list.innerHTML = '';
+    let total = 0, fileCount = 0, shown = 0, truncated = false;
+    for (const { repo, res } of results) {
+      if (!res.ok) { list.append(info(`${repo.name}: ${res.error}`, ' error')); continue; }
+      truncated = truncated || res.truncated;
+      const byPath = new Map(repo.changes.map(c => [c.path, c]));
+      for (const f of res.files) {
+        fileCount++;
+        total += f.matches.length;
+        if (shown >= LIMIT) { truncated = true; continue; }
+        const change = byPath.get(f.path) || null;
+        const slash = f.path.lastIndexOf('/');
+        const open = line => { closeBranchMenu(); revealFile(repo, f.path, change, { line }); };
+        const head = el('div', 'ts-file' + (change ? ' status-' + change.status : ''));
+        head.title = (multiRepo ? repo.name + ': ' : '') + f.path;
+        head.append(el('span', 'fs-name label', f.path.slice(slash + 1)),
+          el('span', 'fs-dir', (multiRepo ? repo.name + ' · ' : '') + (slash >= 0 ? f.path.slice(0, slash) : '')),
+          el('span', 'ts-count', String(f.matches.length)));
+        head.onclick = () => open(f.matches[0].line);
+        list.append(head);
+        for (const m of f.matches) {
+          if (shown >= LIMIT) { truncated = true; break; }
+          const item = el('div', 'branch-item ts-match');
+          item.append(el('span', 'ts-line', String(m.line)), highlightText(m.text, query, textSearchState.matchCase));
+          item.onclick = () => open(m.line);
+          list.append(item);
+          shown++;
+        }
+      }
+    }
+    if (total) list.prepend(info(`${total} találat ${fileCount} fájlban` + (truncated ? ' (nem a teljes lista, pontosíts)' : '')));
+    else if (!list.firstChild) list.append(info('Nincs találat.'));
+    const first = list.querySelector('.branch-item');
+    if (first) first.classList.add('active');
+    list.scrollTop = 0;
+  };
+
+  const run = async () => {
+    const query = filter.value;
+    textSearchState.query = query;
+    const seq = ++textSearchState.seq;   // a sorszám alapján a Python leállítja a korábbi, már nem kellő keresést
+    if (query.trim().length < 2) { list.innerHTML = ''; list.append(info('Írj be legalább két karaktert.')); return; }
+    if (!list.querySelector('.branch-item')) { list.innerHTML = ''; list.append(info('Keresés')); }
+    const results = await Promise.all(repos.map(async repo =>
+      ({ repo, res: await api.text_search(repo.path, query, textSearchState.matchCase, seq) })));
+    if (branchMenu !== menu || seq !== textSearchState.seq) return;
+    render(results, query);
+  };
+
+  let timer = null;
+  filter.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
+  filter.addEventListener('keydown', e => searchListKeys(e, list));
+  caseBtn.onmousedown = e => e.preventDefault();   // a kurzor maradjon a keresőmezőben
+  caseBtn.onclick = () => {
+    textSearchState.matchCase = !textSearchState.matchCase;
+    caseBtn.classList.toggle('on', textSearchState.matchCase);
+    run();
+  };
+  run();
+}
+
+// a találati sor a keresett szöveg előfordulásainak kiemelésével
+function highlightText(text, query, matchCase) {
+  const span = el('span', 'ts-text');
+  const hay = matchCase ? text : text.toLowerCase();
+  const needle = matchCase ? query : query.toLowerCase();
+  let at = 0;
+  // ha a kisbetűsítés megváltoztatja a hosszt (ritka betűk), a pozíciók nem stimmelnének: akkor nincs kiemelés
+  while (needle && hay.length === text.length) {
+    const i = hay.indexOf(needle, at);
+    if (i < 0) break;
+    if (i > at) span.append(text.slice(at, i));
+    span.append(el('span', 'fs-hl', text.slice(i, i + needle.length)));
+    at = i + needle.length;
+  }
+  span.append(text.slice(at));
+  return span;
 }
 
 // a fájlnév a talált betűk kiemelésével
@@ -1625,10 +1738,11 @@ function applyRepoResult(res) {
 async function repoMenu(e, repo) {
   const commitItem = { label: '✔️ Commit/push…', onClick: () => commitDialog(repo) };
   const views = viewItems(e, repo);
-  const searchItem = { label: '🔍 Fájl keresés', hint: 'Ctrl+Shift+R', onClick: () => fileSearch(repo.path) };
+  const searchItem = { label: '🔍 Fájl keresése', hint: 'Ctrl+Shift+R', onClick: () => fileSearch(repo.path) };
+  const textItem = { label: '🔍 Szöveg keresése', hint: 'Ctrl+Shift+F', onClick: () => textSearch(repo.path) };
   if (repo.temp) views.unshift({ label: '📌 Megtartás a repólistában', onClick: () => keepRepo(repo) }, '-');
   const menu = showContextMenu(e.clientX, e.clientY,
-    [...views, '-', { info: true, label: '+/− sor statisztika betöltése' }, commitItem, '-', searchItem]);
+    [...views, '-', { info: true, label: '+/− sor statisztika betöltése' }, commitItem, '-', searchItem, textItem]);
   const st = await api.repo_stats(repo.path);
   if (ctxMenu !== menu) return;
   const items = [...views, '-'];
@@ -1642,7 +1756,7 @@ async function repoMenu(e, repo) {
     const label = st.upstream ? `⬆️ Push (${st.ahead} commit)` : '⬆️ Push (új ág)';
     items.push({ label, onClick: () => doPush(repo) });
   }
-  items.push('-', searchItem);
+  items.push('-', searchItem, textItem);
   fillContextMenu(menu, items);
 }
 

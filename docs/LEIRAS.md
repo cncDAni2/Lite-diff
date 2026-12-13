@@ -33,6 +33,10 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 - **Pull request nézet:** a repó jobbklikk-menüjéből kapcsolható be és ki. Ilyenkor a repó fájllistája mindent mutat, amiben az ág a leágazási pont óta eltér (`git diff <merge-base>` + nem követett fájlok), a commitolatlanokkal együtt. Bekapcsolt állapotban a repó neve előtt kék `⇄` jelzi, és ugyanott választható alapág.
 - **Minden fájl nézet:** a repó jobbklikk-menüjéből kapcsolható be és ki (a repó neve előtt `▤` jelzi). A követett, nem módosított fájlok is látszanak halványabban, jelölő nélkül; a változás nélküli mappák alapból zárva vannak.
 - **Repó jobbklikk:** +/− sorok (commitolatlan), lemaradás a távolihoz képest, „Commit…” (üzenetablak: *Commit* vagy *Push* = commit + push; Ctrl+Enter = Commit), és ha van pusholatlan commit vagy nincs upstream, „Push (N commit)”.
+- **Szövegkeresés:** a repó jobbklikk-menüjében „🔍 Szöveg keresése” (csak az a repó), vagy Ctrl+Shift+F (minden repó). Szó szerint keres (nem reguláris kifejezés), alapból a kis- és nagybetűt nem különbözteti meg (ékezetes betűknél sem); az `Aa` gomb kapcsolja át. A találatok fájlonként csoportosítva jelennek meg; kattintásra vagy Enterre a fájl a találat soránál nyílik meg. A legutóbbi keresőszó megmarad a következő megnyitásig.
+  - `git grep --untracked` fut a háttérben (`textsearch.py`): a követett és az új fájlokban keres, a `.gitignore` szerint kihagyottakban és a bináris fájlokban nem.
+  - Ezek a mappák akkor is kimaradnak, ha nincsenek kizárva vagy be vannak commitolva (`JUNK_DIRS`): `node_modules`, `bower_components`, `.venv`, `venv`, `site-packages`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.gradle`, `.idea`, `.vs`.
+  - Korlátok: repónként legfeljebb 1000 találat, fájlonként 100; a hosszú sorokból a találat környéke látszik. Új keresőszónál a még futó korábbi keresés leáll.
 - **Többes kijelölés:** Shift+kattintás tartományt, Ctrl+kattintás egy-egy fájlt jelöl ki; a fájl jobbklikk-menüje ilyenkor az összes kijelölt fájlra vonatkozik.
 - **Fájl jobbklikk:** visszaállítás (megerősítéssel; új fájlnál törlés, átnevezettnél az eredeti visszaállítása), teljes útvonal másolása. Pull request nézetben a visszaállítás tiltott.
 
@@ -65,6 +69,7 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 | `litediff/gitops.py` | Állapot (`status_full`), repó felderítése egy fájlhoz (`locate`), fájltartalom revízióból/lemezről, mentés, ágak, ágváltás |
 | `litediff/gitops_actions.py` | Visszaállítás, statisztika, commit, push, vágólap |
 | `litediff/history.py` | Alapág-felismerés, commitlista, commitfájlok, pull request lista |
+| `litediff/textsearch.py` | Szövegkeresés a repó fájljaiban (`git grep`), a szemét mappák kihagyásával |
 | `litediff/web/` | `index.html`, `app.js`, `style.css`, ikon, `vendor/vs` (Monaco 0.58, MIT licenc) |
 | `tools/make_icon.py` | Az ikon előállítása (Pillow) |
 | `tests/` | pytest tesztek ideiglenes git repókkal |
@@ -75,7 +80,7 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 ## Fejlesztés
 
 - Függőségek telepítése: `py -3.12 -m venv .venv` → `.venv\Scripts\python.exe -m pip install -r requirements.txt`
-- Tesztek: `.venv\Scripts\python.exe -m pytest -q tests` (71 teszt, ~25 mp; a git hívások miatt lassabb)
+- Tesztek: `.venv\Scripts\python.exe -m pytest -q tests` (93 teszt, ~30 mp; a git hívások miatt lassabb)
 - Ikon újrarajzolása: `.venv\Scripts\python.exe tools\make_icon.py`
 - JS szintaxis-ellenőrzés: `node --check litediff\web\app.js`
 - EXE készítése: `build.ps1` → `dist\LiteDiff.exe` (egyetlen fájl, ~15 MB; a WebView2 futtatókörnyezet a Windows 10/11 része)

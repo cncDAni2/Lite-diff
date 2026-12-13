@@ -20,6 +20,7 @@ from litediff import history
 from litediff import images
 from litediff import instance
 from litediff import markdown
+from litediff import textsearch
 from litediff import updater
 
 APP_NAME = "LiteDiff"
@@ -62,6 +63,8 @@ class Api:
         self._pending: dict | None = request  # megnyitási kérés, amíg a felület el nem készül
         self._ui_ready = False
         self._hwnd = 0  # az ablak natív azonosítója (az előtérbe hozáshoz; a megjelenéskor jegyezzük fel)
+        self._search_seq = 0  # a legutóbbi szövegkeresés sorszáma; a régebbiek eredménye már nem kell
+        self._search_procs: list = []  # a legutóbbi szövegkeresés futó git folyamatai
 
     def _attach(self, window: webview.Window) -> None:
         self._window = window
@@ -305,6 +308,30 @@ class Api:
         try:
             return {"ok": True, "files": gitops.tracked_files(repo)}
         except gitops.GitError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def text_search(self, repo: str, query: str, case: bool = False, seq: int = 0) -> dict:
+        """Szövegkeresés a repó fájljaiban. `seq`: a keresés sorszáma; egy újabb keresés a korábbiakat leállítja."""
+        with self._lock:
+            old = []
+            if seq > self._search_seq:
+                self._search_seq = seq
+                old, self._search_procs = self._search_procs, []
+        for proc in old:
+            proc.kill()
+
+        def stale() -> bool:
+            return seq < self._search_seq
+
+        def started(proc) -> None:
+            with self._lock:
+                self._search_procs.append(proc)
+            if stale():
+                proc.kill()
+
+        try:
+            return {"ok": True, **textsearch.search(repo, query, case, stale, started)}
+        except (gitops.GitError, OSError) as exc:
             return {"ok": False, "error": str(exc)}
 
     # --- parancssorból megnyitott fájlok ---
