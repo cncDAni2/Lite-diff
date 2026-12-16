@@ -175,7 +175,7 @@ function setupButtons() {
     state.wordWrap = !state.wordWrap;
     localStorage.setItem('wordWrap', state.wordWrap ? '1' : '0');
     $('btn-wrap').classList.toggle('on', state.wordWrap);
-    diffEditor && diffEditor.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' });
+    applyWordWrap();
   };
   $('btn-preview').onclick = toggleMarkdownPreview;
   setupPreviewLinks();
@@ -312,18 +312,39 @@ function buildTree(changes) {
 
 function allFolderKeys() {
   const keys = [];
-  for (const repo of state.repos) {
-    keys.push('repo:' + repo.path);
-    const walk = (node, prefix) => {
-      for (const [name, child] of node.dirs) {
-        const p = prefix ? prefix + '/' + name : name;
-        keys.push('dir:' + repo.path + '|' + p);
-        walk(child, p);
-      }
-    };
-    walk(buildTree(repoEntries(repo)), '');
-  }
+  for (const repo of state.repos) keys.push('repo:' + repo.path, ...repoFolderKeys(repo));
   return keys;
+}
+
+// egy repó mappáinak kulcsai (a repó saját sora nélkül)
+function repoFolderKeys(repo) {
+  const keys = [];
+  const walk = (node, prefix) => {
+    for (const [name, child] of node.dirs) {
+      const p = prefix ? prefix + '/' + name : name;
+      keys.push('dir:' + repo.path + '|' + p);
+      walk(child, p);
+    }
+  };
+  walk(buildTree(repoEntries(repo)), '');
+  return keys;
+}
+
+// a repó sorának ⇕ gombja: ha a repó nyitva van és van benne nyitott mappa, mindent összecsuk (a repót is);
+// különben a repót és minden mappáját kibontja
+function toggleRepoFolders(repo) {
+  const repoKey = 'repo:' + repo.path;
+  const keys = repoFolderKeys(repo);
+  const anyOpen = !state.collapsed.has(repoKey) && (!keys.length || keys.some(k => !state.collapsed.has(k)));
+  if (anyOpen) {
+    state.collapsed.add(repoKey);
+    for (const k of keys) { state.collapsed.add(k); state.opened.delete(k); }
+  } else {
+    state.collapsed.delete(repoKey);
+    for (const k of keys) state.collapsed.delete(k);   // mint a felső gomb: a minden fájl nézet zárt mappái zárva maradnak
+  }
+  persistCollapsed();
+  renderTree();
 }
 
 function persistCollapsed() {
@@ -421,6 +442,10 @@ function renderTree() {
       row.append(fetchBtn);
     }
     const actions = el('span', 'repo-actions');
+    const fold = el('button', 'repo-fold', '⇕');
+    fold.title = 'A repó összecsukása / kibontása (minden mappájával)';
+    fold.onclick = e => { e.stopPropagation(); toggleRepoFolders(repo); };
+    actions.append(fold);
     const remove = el('button', '', '✕');
     remove.title = 'Eltávolítás a listából (a mappához nem nyúl)';
     remove.onclick = async e => {
@@ -761,8 +786,19 @@ function showModels(data, path, readOnly, silent, { single = false, line = null,
   return modified;
 }
 
+// Sortörés mindkét oldalon. Egy oszlopos nézetben a Monaco a bal (eredeti) szerkesztő sortörését felülírja
+// ("off"), és két oszlopra visszaváltva ezt nem oldja fel: ilyenkor csak a jobb oldal törne.
+function applyWordWrap(single = !!(state.current && state.current.single)) {
+  if (!diffEditor) return;
+  diffEditor.updateOptions({ wordWrap: state.wordWrap ? 'on' : 'off' });
+  if (state.sideBySide && !single) {
+    diffEditor.getOriginalEditor().updateOptions({ wordWrapOverride1: 'inherit', wordWrapOverride2: 'inherit' });
+  }
+}
+
 function applySideBySide(single = !!(state.current && state.current.single)) {
   if (diffEditor) diffEditor.updateOptions({ renderSideBySide: state.sideBySide && !single });
+  applyWordWrap(single);   // a state.current itt még az előző fájl lehet
   $('btn-inline').disabled = single;
   setTimeout(positionPreviewButton, 50);
   $('btn-inline').title = single ? 'Változás nélküli fájl: egy oszlopban látszik' : 'Egymás mellett / egy oszlopban';
@@ -1468,10 +1504,10 @@ async function setCompare(repo, on) {
 function viewItems(e, repo) {
   const at = { getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY }) };
   const items = [];
-  if (state.allFiles.has(repo.path)) items.push({ label: '✕ Minden fájl mutatása kikapcsolása', onClick: () => setAllFiles(repo, false) });
+  if (state.allFiles.has(repo.path)) items.push({ label: '▤ Minden fájl mutatása kikapcsolása', on: true, onClick: () => setAllFiles(repo, false) });
   else items.push({ label: '▤ Minden fájl mutatása', onClick: () => setAllFiles(repo, true) });
   if (repo.compare) {
-    items.push({ label: '✕ Pull request nézet kikapcsolása', onClick: () => setCompare(repo, false) });
+    items.push({ label: '⇄ Pull request nézet kikapcsolása', on: true, onClick: () => setCompare(repo, false) });
     items.push({ info: true, label: `⇄ Összevetés: ${shortRef(repo.compare.base || '?')} (${repo.compare.source})` });
     items.push({ label: '⎇ Alapág választása…', onClick: () => pickBase(repo.path, at) });
   } else {
@@ -1513,21 +1549,33 @@ async function fileSearch(onlyRepo = null) {
   if (branchMenu !== menu) return;
   const multiRepo = repos.length > 1;
   const LIMIT = 300;
+  const ACTIVE_FIRST = 15;
   // csak a fájlnévben keres (filesearch.js): egybefüggő, szóelejes, végül szétszórt találatok
   const find = window.liteSearch.createSearcher(all, f => f.name, window.fzf.Fzf);
 
   const render = () => {
     list.innerHTML = '';
     if (!filter.value.trim()) { list.append(el('div', 'branch-info', `${all.length} fájl. Kezdj el gépelni.`)); return; }
-    const hits = find(filter.value);
-    for (const { item: f, positions } of hits.slice(0, LIMIT)) {
+    let hits = find(filter.value);
+    // a kiválasztott (a commitlistán látszó) repó legjobb találatai elöl, utána vonal alatt a többi, illeszkedés szerint
+    let splitAt = -1;
+    if (multiRepo && state.activeRepo) {
+      const top = hits.filter(h => h.item.repo.path === state.activeRepo).slice(0, ACTIVE_FIRST);
+      if (top.length && top.length < hits.length) {
+        const topSet = new Set(top);
+        hits = [...top, ...hits.filter(h => !topSet.has(h))];
+        splitAt = top.length;
+      }
+    }
+    hits.slice(0, LIMIT).forEach(({ item: f, positions }, index) => {
+      if (index === splitAt) list.append(el('div', 'fs-sep'));
       const item = el('div', 'branch-item fs-item' + (f.change ? ' status-' + f.change.status : ''));
       item.title = (multiRepo ? f.repo.name + ': ' : '') + f.path;
       item.append(highlightName(f.name, positions), el('span', 'fs-dir', (multiRepo ? f.repo.name + ' · ' : '') + f.dir));
       if (f.change) item.append(el('span', 'fs-badge', BADGE[f.change.status] || '•'));
       item.onclick = () => { closeBranchMenu(); revealFile(f.repo, f.path, f.change); };
       list.append(item);
-    }
+    });
     if (!hits.length) list.append(el('div', 'branch-info', 'Nincs találat.'));
     else if (hits.length > LIMIT) list.append(el('div', 'branch-info', `+${hits.length - LIMIT} további találat, pontosíts.`));
     const first = list.querySelector('.branch-item');
@@ -1580,11 +1628,17 @@ function textSearch(onlyRepo = null) {
 
   const multiRepo = repos.length > 1;
   const LIMIT = 1000;
+  const ACTIVE_FIRST = 20;   // ennyi találat a kiválasztott repóból a vonal előtt
   const info = (text, cls = '') => el('div', 'branch-info' + cls, text);
 
   const render = (results, query) => {
     list.innerHTML = '';
     let total = 0, fileCount = 0, shown = 0, truncated = false;
+    // fájlonkénti csoportok; a kiválasztott (a commitlistán látszó) repó első ACTIVE_FIRST találata elöl,
+    // utána vonal alatt a többi: előbb a kiválasztott repó maradéka, aztán a többi repó
+    const front = [], restActive = [], rest = [];
+    const activeFirst = multiRepo && results.some(x => x.repo.path === state.activeRepo);
+    let activeTaken = 0;
     for (const { repo, res } of results) {
       if (!res.ok) { list.append(info(`${repo.name}: ${res.error}`, ' error')); continue; }
       truncated = truncated || res.truncated;
@@ -1592,27 +1646,37 @@ function textSearch(onlyRepo = null) {
       for (const f of res.files) {
         fileCount++;
         total += f.matches.length;
-        if (shown >= LIMIT) { truncated = true; continue; }
-        const change = byPath.get(f.path) || null;
-        const slash = f.path.lastIndexOf('/');
-        const open = line => { closeBranchMenu(); revealFile(repo, f.path, change, { line }); };
-        const head = el('div', 'ts-file' + (change ? ' status-' + change.status : ''));
-        head.title = (multiRepo ? repo.name + ': ' : '') + f.path;
-        head.append(el('span', 'fs-name label', f.path.slice(slash + 1)),
-          el('span', 'fs-dir', (multiRepo ? repo.name + ' · ' : '') + (slash >= 0 ? f.path.slice(0, slash) : '')),
-          el('span', 'ts-count', String(f.matches.length)));
-        head.onclick = () => open(f.matches[0].line);
-        list.append(head);
-        for (const m of f.matches) {
-          if (shown >= LIMIT) { truncated = true; break; }
-          const item = el('div', 'branch-item ts-match');
-          item.append(el('span', 'ts-line', String(m.line)), highlightText(m.text, query, textSearchState.matchCase));
-          item.onclick = () => open(m.line);
-          list.append(item);
-          shown++;
-        }
+        const group = { repo, f, change: byPath.get(f.path) || null, matches: f.matches };
+        if (!activeFirst || repo.path !== state.activeRepo) { rest.push(group); continue; }
+        const take = Math.min(f.matches.length, ACTIVE_FIRST - activeTaken);
+        activeTaken += take;
+        if (take > 0) front.push({ ...group, matches: f.matches.slice(0, take) });
+        if (take < f.matches.length) restActive.push({ ...group, matches: f.matches.slice(Math.max(0, take)) });
       }
     }
+    const ordered = [...front, ...restActive, ...rest];
+    const splitAt = front.length && front.length < ordered.length ? front.length : -1;
+    ordered.forEach(({ repo, f, change, matches }, index) => {
+      if (shown >= LIMIT) { truncated = true; return; }
+      if (index === splitAt) list.append(el('div', 'fs-sep'));
+      const slash = f.path.lastIndexOf('/');
+      const open = line => { closeBranchMenu(); revealFile(repo, f.path, change, { line }); };
+      const head = el('div', 'ts-file' + (change ? ' status-' + change.status : ''));
+      head.title = (multiRepo ? repo.name + ': ' : '') + f.path;
+      head.append(el('span', 'fs-name label', f.path.slice(slash + 1)),
+        el('span', 'fs-dir', (multiRepo ? repo.name + ' · ' : '') + (slash >= 0 ? f.path.slice(0, slash) : '')),
+        el('span', 'ts-count', String(f.matches.length)));
+      head.onclick = () => open(matches[0].line);
+      list.append(head);
+      for (const m of matches) {
+        if (shown >= LIMIT) { truncated = true; break; }
+        const item = el('div', 'branch-item ts-match');
+        item.append(el('span', 'ts-line', String(m.line)), highlightText(m.text, query, textSearchState.matchCase));
+        item.onclick = () => open(m.line);
+        list.append(item);
+        shown++;
+      }
+    });
     if (total) list.prepend(info(`${total} találat ${fileCount} fájlban` + (truncated ? ' (nem a teljes lista, pontosíts)' : '')));
     else if (!list.firstChild) list.append(info('Nincs találat.'));
     const first = list.querySelector('.branch-item');
@@ -1724,7 +1788,7 @@ function fillContextMenu(menu, items) {
   menu.innerHTML = '';
   for (const item of items) {
     if (item === '-') { menu.append(el('div', 'ctx-sep')); continue; }
-    const row = el('div', 'ctx-item' + (item.info ? ' info' : '') + (item.danger ? ' danger' : ''), item.label);
+    const row = el('div', 'ctx-item' + (item.info ? ' info' : '') + (item.danger ? ' danger' : '') + (item.on ? ' on' : ''), item.label);
     if (item.hint) row.append(el('span', 'ctx-hint', item.hint));
     if (!item.info) row.onclick = () => { closeContextMenu(); item.onClick(); };
     menu.append(row);

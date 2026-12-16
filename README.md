@@ -10,7 +10,7 @@ Python, [pywebview](https://pywebview.flowrl.com/) (WebView2) és a [Monaco Edit
 
 ## Mit tud?
 
-- **Több repó** egy ablakban, a sorrendjük húzással állítható
+- **Több repó** egy ablakban, a sorrendjük húzással állítható; repónként és egyszerre is összecsukhatók
 - **Változott fájlok kibontott fában**, emojis állapotjelzéssel: ➕ új, ✏️ módosított, 🗑️ törölt, ➡️ átnevezett, ⚠️ ütközés
 - **Két oszlopos diff** szintaxisszínezéssel, ugrás a változások között (F7 / Shift+F7), egyoszlopos mód
 - **Szerkesztés és mentés** közvetlenül a diffben (Ctrl+S), automatikus frissítés, ha a fájlok változnak
@@ -18,7 +18,7 @@ Python, [pywebview](https://pywebview.flowrl.com/) (WebView2) és a [Monaco Edit
 - **Commit-történet** repónként: az ág saját commitjai kiemelve, az alapágról jövők szürkén, a pusholatlanok jelölve; egy commitot lenyitva látszanak a fájljai és a diffjeik
 - **Pull request nézet**: minden, amit az ágad a leágazás óta megváltoztatott (commitolt és commitolatlan), egyetlen listában. Az alapágat magától felismeri (VS Code-beállítás → reflog → legközelebbi ág), vagy kézzel választható
 - **Minden fájl nézet**: a nem módosított fájlok is látszanak, halványabban
-- **Fájl- és szövegkeresés** a repó jobbklikk-menüjéből, vagy gyorsgombbal minden repóban (Ctrl+Shift+R, illetve Ctrl+Shift+F). A fájlkereső névtöredékekből is talál: `EnAt` → `enemy_attack.gd`. A szövegkeresésből a `.gitignore` szerint kihagyott fájlok és a szemét mappák (`node_modules`, `.venv` stb.) kimaradnak
+- **Fájl- és szövegkeresés** a repó jobbklikk-menüjéből, vagy gyorsgombbal minden repóban (Ctrl+Shift+R, illetve Ctrl+Shift+F). A fájlkereső névtöredékekből is talál: `EnAt` → `enemy_attack.gd`. Minden repóban keresve a kiválasztott repó találatai állnak elöl, egy vonal fölött. A szövegkeresésből a `.gitignore` szerint kihagyott fájlok és a szemét mappák (`node_modules`, `.venv` stb.) kimaradnak
 - **Többes kijelölés**: Shift+ és Ctrl+kattintás, a jobbklikk-műveletek az összes kijelölt fájlra vonatkoznak
 - **Jobbklikk-műveletek**: fájl visszaállítása, teljes útvonal másolása, commit, commit és push, push, a pull request és a minden fájl nézet kapcsolása
 - **Markdown-előnézet**: `.md` fájloknál az "Előnézeti mód" gombbal formázott nézet (képekkel, linkekkel), a két oldal és a kód görgetése soronként együtt mozog

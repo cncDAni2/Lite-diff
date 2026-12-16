@@ -124,6 +124,8 @@ button:disabled { opacity: .35; cursor: default; }
 .ctx-item { padding: 5px 14px; cursor: pointer; white-space: nowrap; display: flex; align-items: center; }
 .ctx-hint { margin-left: auto; padding-left: 28px; color: var(--muted); font-size: 12px; }
 .ctx-item:hover { background: var(--active); }
+/* bekapcsolt nézet (a menüpontja a kikapcsolás) */
+.ctx-item.on { color: #8fc3ff; font-weight: 600; }
 .ctx-item.info { color: var(--muted); cursor: default; font-size: 12px; }
 .ctx-item.info:hover { background: transparent; }
 .ctx-item.danger:hover { background: #5a1d1d; }
@@ -208,3 +210,5 @@ button:disabled { opacity: .35; cursor: default; }
 .row.repo .temp-mark { font-weight: 400; font-size: 11px; color: var(--muted); border: 1px solid #555; border-radius: 3px; padding: 0 4px; margin-left: 6px; flex-shrink: 0; }
 .monaco-editor .line-target { background: rgba(215, 186, 125, .22); }
 .monaco-editor .line-target-gutter { background: #d7ba7d; width: 3px !important; margin-left: 3px; }
+/* fájlkereső: a kiválasztott repó találatai és a többi közötti vonal */
+.fs-sep { height: 1px; background: #454545; margin: 4px 10px; }
