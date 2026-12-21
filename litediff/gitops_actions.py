@@ -38,6 +38,23 @@ def revert(repo: str, path: str, status: str, orig_path: str | None) -> None:
         _restore_from_head(repo, path)
 
 
+def rename(repo: str, path: str, new_name: str) -> str:
+    """A munkakönyvtárban átnevezi a fájlt (ugyanabban a mappában, mint a fájlkezelő); az új relatív útvonal."""
+    new_name = new_name.strip()
+    if not new_name or new_name in (".", "..") or re.search(r'[\\/:*?"<>|]', new_name):
+        raise GitError(f"Érvénytelen fájlnév: {new_name or '(üres)'}")
+    folder = os.path.dirname(path)
+    new_path = f"{folder}/{new_name}" if folder else new_name
+    src, dst = os.path.join(repo, path), os.path.join(repo, new_path)
+    if not os.path.isfile(src):
+        raise GitError(f"A fájl nem létezik: {path}")
+    # kis- és nagybetű cseréje Windowson ugyanaz a fájl, azt engedjük
+    if os.path.exists(dst) and os.path.normcase(os.path.abspath(src)) != os.path.normcase(os.path.abspath(dst)):
+        raise GitError(f"Már van ilyen nevű fájl: {new_name}")
+    os.rename(src, dst)
+    return new_path
+
+
 def stats(repo: str) -> dict:
     """+/− sorok a HEAD-hez képest (a nem követett fájlok sorai is), és a pusholandó commitok száma."""
     added = deleted = 0

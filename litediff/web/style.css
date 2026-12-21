@@ -212,3 +212,4 @@ button:disabled { opacity: .35; cursor: default; }
 .monaco-editor .line-target-gutter { background: #d7ba7d; width: 3px !important; margin-left: 3px; }
 /* fájlkereső: a kiválasztott repó találatai és a többi közötti vonal */
 .fs-sep { height: 1px; background: #454545; margin: 4px 10px; }
+.row .rename-input { flex: 1; min-width: 0; height: 18px; margin: 0; padding: 0 3px; background: #3c3c3c; color: var(--text); border: 1px solid #0e639c; border-radius: 2px; font: inherit; outline: none; user-select: text; }

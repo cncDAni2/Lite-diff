@@ -261,6 +261,9 @@ class Api:
     def revert_file(self, repo: str, path: str, status: str, orig_path: str | None) -> dict:
         return self._run(repo, actions.revert, repo, path, status, orig_path)
 
+    def rename_file(self, repo: str, path: str, new_name: str) -> dict:
+        return self._run(repo, actions.rename, repo, path, new_name)
+
     def repo_stats(self, repo: str) -> dict:
         try:
             return {"ok": True, **actions.stats(repo)}

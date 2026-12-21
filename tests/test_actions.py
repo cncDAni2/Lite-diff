@@ -35,6 +35,20 @@ def test_revert_renamed(repo):
     assert (Path(repo) / "b b.txt").exists() and not (Path(repo) / "c c.txt").exists()
 
 
+def test_rename_in_same_folder(repo):
+    write(repo, "sub/x.txt", "x\n")
+    assert actions.rename(repo, "sub/x.txt", " y.md ") == "sub/y.md"
+    assert (Path(repo) / "sub/y.md").read_text(encoding="utf-8") == "x\n"
+    assert not (Path(repo) / "sub/x.txt").exists()
+
+
+@pytest.mark.parametrize("name", ["", "a/b.txt", "c:d", "b b.txt"])
+def test_rename_rejects_bad_or_taken_name(repo, name):
+    with pytest.raises(gitops.GitError):
+        actions.rename(repo, "a.txt", name)
+    assert (Path(repo) / "a.txt").exists()
+
+
 def test_stats_counts_untracked_lines(remote_repo):
     repo = remote_repo
     write(repo, "a.txt", "alma\nkörte\n")

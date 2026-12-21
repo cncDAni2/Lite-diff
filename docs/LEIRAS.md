@@ -38,7 +38,7 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
   - Ezek a mappák akkor is kimaradnak, ha nincsenek kizárva vagy be vannak commitolva (`JUNK_DIRS`): `node_modules`, `bower_components`, `.venv`, `venv`, `site-packages`, `__pycache__`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.gradle`, `.idea`, `.vs`.
   - Korlátok: repónként legfeljebb 1000 találat, fájlonként 100; a hosszú sorokból a találat környéke látszik. Új keresőszónál a még futó korábbi keresés leáll.
 - **Többes kijelölés:** Shift+kattintás tartományt, Ctrl+kattintás egy-egy fájlt jelöl ki; a fájl jobbklikk-menüje ilyenkor az összes kijelölt fájlra vonatkozik.
-- **Fájl jobbklikk:** visszaállítás (megerősítéssel; új fájlnál törlés, átnevezettnél az eredeti visszaállítása), teljes útvonal másolása. Pull request nézetben a visszaállítás tiltott.
+- **Fájl jobbklikk:** visszaállítás (megerősítéssel; új fájlnál törlés, átnevezettnél az eredeti visszaállítása), átnevezés helyben, ugyanabban a mappában (F2-vel is; törölt fájlnál nem), teljes útvonal másolása. Pull request nézetben a visszaállítás tiltott.
 
 ### Commitok (bal alsó blokk)
 - Az aktív repó (amelyiknek a fájlját nézed, vagy amelyikre utoljára kattintottál) commitjai, 50-esével („Továbbiak betöltése”).
@@ -67,7 +67,7 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 | `litediff/cli.py` | Parancssor: fájl, `--sor`, `fájl:sor` |
 | `litediff/instance.py` | Egy példány: named pipe, a kérés átadása, az ablak előtérbe hozása |
 | `litediff/gitops.py` | Állapot (`status_full`), repó felderítése egy fájlhoz (`locate`), fájltartalom revízióból/lemezről, mentés, ágak, ágváltás |
-| `litediff/gitops_actions.py` | Visszaállítás, statisztika, commit, push, vágólap |
+| `litediff/gitops_actions.py` | Visszaállítás, átnevezés, statisztika, commit, push, vágólap |
 | `litediff/history.py` | Alapág-felismerés, commitlista, commitfájlok, pull request lista |
 | `litediff/textsearch.py` | Szövegkeresés a repó fájljaiban (`git grep`), a szemét mappák kihagyásával |
 | `litediff/web/` | `index.html`, `app.js`, `style.css`, ikon, `vendor/vs` (Monaco 0.58, MIT licenc) |
@@ -80,7 +80,7 @@ Könnyű, VS Code-szerű git diffnéző Windowsra, több repóhoz egyszerre. Pyt
 ## Fejlesztés
 
 - Függőségek telepítése: `py -3.12 -m venv .venv` → `.venv\Scripts\python.exe -m pip install -r requirements.txt`
-- Tesztek: `.venv\Scripts\python.exe -m pytest -q tests` (93 teszt, ~30 mp; a git hívások miatt lassabb)
+- Tesztek: `.venv\Scripts\python.exe -m pytest -q tests` (98 teszt, ~30 mp; a git hívások miatt lassabb)
 - Ikon újrarajzolása: `.venv\Scripts\python.exe tools\make_icon.py`
 - JS szintaxis-ellenőrzés: `node --check litediff\web\app.js`
 - EXE készítése: `build.ps1` → `dist\LiteDiff.exe` (egyetlen fájl, ~15 MB; a WebView2 futtatókörnyezet a Windows 10/11 része)

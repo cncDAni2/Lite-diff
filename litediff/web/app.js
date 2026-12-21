@@ -196,6 +196,7 @@ function setupButtons() {
   }, true);
   $('tree').addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); stepFile('#tree', e.key === 'ArrowDown' ? 1 : -1); }
+    else if (e.key === 'F2') { e.preventDefault(); renameSelected(); }
   });
   $('commits').addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); stepFile('#commits', e.key === 'ArrowDown' ? 1 : -1); }
@@ -508,8 +509,60 @@ function renderNode(container, repo, node, prefix, depth) {
     if (state.multi.has(row.dataset.key)) row.classList.add('multi');
     row.onclick = e => { $('tree').focus(); fileClick(e, repo, ch, row); };
     row.oncontextmenu = e => { e.preventDefault(); fileMenu(e, repo, ch); };
+    row.fileInfo = { repo, ch };   // az F2-es átnevezéshez
     container.append(row);
   }
+}
+
+// F2: a kijelölt fájl átnevezése helyben, a sorban; a név (kiterjesztés nélkül) alapból kijelölve
+function renameSelected() {
+  const row = $('tree').querySelector('.row.file.selected') || $('tree').querySelector('.row.file.multi');
+  if (row && row.fileInfo) renameInline(row, row.fileInfo.repo, row.fileInfo.ch);
+}
+
+function renameInline(row, repo, ch) {
+  if (ch.status === 'deleted') { flash('Törölt fájl nem nevezhető át.'); return; }
+  const label = row.querySelector('.label');
+  if (!label || row.querySelector('.rename-input')) return;
+  const oldName = ch.path.split('/').pop();
+  const input = el('input', 'rename-input');
+  input.value = oldName;
+  input.spellcheck = false;
+  label.replaceWith(input);
+  input.focus();
+  const dot = oldName.lastIndexOf('.');
+  input.setSelectionRange(0, dot > 0 ? dot : oldName.length);
+  let done = false;
+  const restore = () => { if (input.isConnected) input.replaceWith(label); $('tree').focus(); };
+  const finish = async ok => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (!ok || !name || name === oldName) { restore(); return; }
+    const cur = state.current;
+    const isOpen = cur && cur.mode === 'work' && cur.repo === repo.path && cur.change.path === ch.path;
+    if (isOpen && isDirty()) { restore(); alert('A fájlban mentetlen módosítás van. Előbb mentsd (Ctrl+S), utána nevezd át.'); return; }
+    input.disabled = true;
+    const res = await api.rename_file(repo.path, ch.path, name);
+    if (!res.ok) { restore(); alert('Az átnevezés nem sikerült:\n\n' + res.error); return; }
+    if (isOpen) closeFile();
+    restore();
+    applyRepoResult(res);
+    flash(`Átnevezve: ${oldName} → ${name}`);
+    if (isOpen) {
+      const fresh = findRepo(repo.path);
+      const next = fresh && repoEntries(fresh).find(c => c.path === res.result);
+      if (next) openFile(repo.path, next);
+    }
+  };
+  input.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener('click', e => e.stopPropagation());
+  input.addEventListener('dblclick', e => e.stopPropagation());
+  input.addEventListener('blur', () => finish(true));
 }
 
 function fileRow(name, ch, indent) {
@@ -1085,7 +1138,10 @@ function positionPreviewButton() {
   } else if (diffEditor && !$('editor').classList.contains('hidden')) {
     const orig = diffEditor.getOriginalEditor().getContainerDomNode().getBoundingClientRect();
     const mod = diffEditor.getModifiedEditor().getContainerDomNode().getBoundingClientRect();
-    if (orig.width > 0 && mod.left > orig.left) x = (orig.right + mod.left) / 2;
+    // egy oszlopban (változás nélküli fájl, vagy egy oszlopos nézet) a Monaco az eredeti oldalt nem rejti el, csak
+    // keskenyre veszi: ilyenkor a gomb a szerkesztő közepére kerül, nem a két oldal határára
+    const twoColumns = state.sideBySide && !(state.current && state.current.single);
+    if (twoColumns && orig.width > 0 && mod.left > orig.left) x = (orig.right + mod.left) / 2;
     else { const ed = $('editor').getBoundingClientRect(); x = ed.left + ed.width / 2; }
   }
   btn.style.left = Math.round(x - main.left) + 'px';
@@ -1894,6 +1950,12 @@ function fileMenu(e, repo, ch) {
   if (many) items.push({ info: true, label: `${targets.length} fájl kijelölve` }, '-');
   if (revertable.length) {
     items.push({ label: revertable.length > 1 ? `↶ Visszaállítás (${revertable.length} fájl)` : '↶ Visszaállítás', danger: true, onClick: () => revertFiles(repo, revertable) });
+  }
+  if (!many && ch.status !== 'deleted') {
+    items.push({ label: '✏️ Átnevezés', hint: 'F2', onClick: () => {
+      const row = [...document.querySelectorAll('#tree .row.file')].find(r => r.dataset.key === prefix + ch.path);
+      if (row) renameInline(row, repo, ch);
+    } });
   }
   items.push({ label: many ? '📋 Teljes útvonalak másolása' : '📋 Teljes útvonal másolása', onClick: async () => {
     const res = await api.copy_paths(repo.path, targets.map(c => c.path));
